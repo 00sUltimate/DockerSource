@@ -4,6 +4,18 @@ set -eu
 
 : "${PGBOUNCER_DB_HOST:?}" "${PGBOUNCER_DB_NAME:?}" "${PGBOUNCER_DB_USER:?}" "${PGBOUNCER_DB_PASSWORD:?}"
 
+# 개행은 ini · userlist 줄을 깨뜨리고, 포트는 숫자여야 한다.
+for name in PGBOUNCER_DB_HOST PGBOUNCER_DB_NAME PGBOUNCER_DB_USER PGBOUNCER_DB_PASSWORD PGBOUNCER_DB_PORT; do
+  eval "v=\${$name:-}"
+  case "$v" in
+    *'
+'*) echo "$name must not contain a newline" >&2; exit 1 ;;
+  esac
+done
+case "${PGBOUNCER_DB_PORT:-5432}" in
+  ''|*[!0-9]*) echo "PGBOUNCER_DB_PORT must be numeric" >&2; exit 1 ;;
+esac
+
 dir=/tmp/pgbouncer
 mkdir -p "$dir"
 umask 077

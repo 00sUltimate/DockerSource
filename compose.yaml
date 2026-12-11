@@ -9,11 +9,13 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
       REPLICATION_USER: ${REPLICATION_USER:?}
       REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:?}
+      APP_DB_USER: ${APP_DB_USER:?}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?}
       PG_HBA_REPLICATION_CIDRS: ${PG_HBA_REPLICATION_CIDRS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
     volumes:
       - pg-primary:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -43,8 +45,8 @@ services:
     environment:
       PGBOUNCER_DB_HOST: postgres-primary
       PGBOUNCER_DB_NAME: ${POSTGRES_DB:?}
-      PGBOUNCER_DB_USER: ${POSTGRES_USER:?}
-      PGBOUNCER_DB_PASSWORD: ${POSTGRES_PASSWORD:?}
+      PGBOUNCER_DB_USER: ${APP_DB_USER:?}
+      PGBOUNCER_DB_PASSWORD: ${APP_DB_PASSWORD:?}
     depends_on:
       postgres-primary:
         condition: service_healthy
@@ -53,6 +55,7 @@ services:
     build: ./redis
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_AUTH_DISABLED: ${REDIS_AUTH_DISABLED:-}
       REDIS_MAXMEMORY: ${REDIS_MAXMEMORY:-256mb}
     healthcheck:
       test: ["CMD-SHELL", "[ -z \"$$REDIS_PASSWORD\" ] || export REDISCLI_AUTH=\"$$REDIS_PASSWORD\"; redis-cli ping | grep -q PONG"]
@@ -71,13 +74,15 @@ services:
     secrets:
       - mongo-keyfile
     healthcheck:
-      test: ["CMD-SHELL", "mongosh --quiet --eval 'db.adminCommand({ping: 1}).ok' | grep -q 1"]
+      test: ["CMD-SHELL", "[ \"$$(mongosh --quiet --eval 'db.adminCommand({ping: 1}).ok')\" = 1 ]"]
       interval: 5s
       timeout: 5s
       retries: 20
 
   # 한 번 돌고 끝나는 replica set 초기화. 이미 초기화돼 있으면 아무것도 하지 않는다.
+  # `up --wait` 중에 끝나면 compose 가 실패로 보므로 프로필로 빼고 `docker compose run --rm mongo-init` 으로 따로 실행한다.
   mongo-init:
+    profiles: [init]
     build: ./mongodb
     entrypoint: ["rs-init.sh"]
     environment:

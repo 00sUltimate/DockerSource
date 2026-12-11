@@ -1,7 +1,7 @@
 #!/bin/sh
 # replica set 을 한 번만 초기화한다. 이미 초기화돼 있으면 아무것도 하지 않는다.
 # 필요: MONGO_REPLSET, MONGO_RS_MEMBERS (host:port 쉼표 목록), MONGO_INITDB_ROOT_USERNAME / PASSWORD.
-# 접속은 첫 번째 멤버로 한다.
+# 접속은 첫 번째 멤버로 한다. 비밀번호는 인자가 아니라 eval 안에서 환경변수로 인증한다.
 set -eu
 
 : "${MONGO_REPLSET:?}" "${MONGO_RS_MEMBERS:?}" "${MONGO_INITDB_ROOT_USERNAME:?}" "${MONGO_INITDB_ROOT_PASSWORD:?}"
@@ -14,9 +14,8 @@ until mongosh --quiet --host "$first" --eval 'db.adminCommand({ping: 1}).ok' >/d
   sleep 2
 done
 
-exec mongosh --quiet --host "$first" \
-  -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" --authenticationDatabase admin \
-  --eval '
+exec mongosh --quiet --host "$first" --eval '
+    db.getSiblingDB("admin").auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD);
     try {
       rs.status();
       print("replica set already initialized");

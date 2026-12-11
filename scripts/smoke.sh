@@ -5,7 +5,10 @@ set -eu
 
 cd "$(dirname "$0")/.."
 ENV_FILE="${ENV_FILE:-.env}"
-set -a; . "./$ENV_FILE"; set +a
+case "$ENV_FILE" in /*) env_path="$ENV_FILE" ;; *) env_path="./$ENV_FILE" ;; esac
+set -a; . "$env_path"; set +a
+# 비밀값은 docker exec 인자가 아니라 이 셸의 환경에서 -e NAME 으로 넘긴다 (인자에 값이 남지 않는다).
+export PGPASSWORD="$APP_DB_PASSWORD" REDISCLI_AUTH="${REDIS_PASSWORD:-}"
 dc() { docker compose --env-file "$ENV_FILE" "$@"; }
 
 fail=0
@@ -16,12 +19,13 @@ check() { # 이름, 기대 문자열, 명령...
 }
 
 # 클라이언트 도구는 각 이미지에 이미 있으므로 컨테이너 안에서 Nginx 서비스 이름으로 접속한다.
-psql_via_nginx() { dc exec -T -e PGPASSWORD="$POSTGRES_PASSWORD" postgres-primary \
-  psql -h nginx -p "$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc 'SELECT 1'; }
-redis_via_nginx() { dc exec -T -e REDISCLI_AUTH="${REDIS_PASSWORD:-}" redis redis-cli --no-auth-warning -h nginx "$@"; }
-mongo_eval() { dc exec -T mongo mongosh --quiet -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD" \
-  --authenticationDatabase admin --eval "$1"; }
-repl_count() { dc exec -T -e PGPASSWORD="$POSTGRES_PASSWORD" postgres-primary \
+psql_via_nginx() { dc exec -T -e PGPASSWORD postgres-primary \
+  psql -h nginx -p "$1" -U "$APP_DB_USER" -d "$POSTGRES_DB" -Atc 'SELECT 1'; }
+redis_via_nginx() { dc exec -T -e REDISCLI_AUTH redis redis-cli --no-auth-warning -h nginx "$@"; }
+# 컨테이너에 이미 있는 환경변수로 eval 안에서 인증한다.
+mongo_eval() { dc exec -T mongo mongosh --quiet --eval \
+  "db.getSiblingDB('admin').auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD); $1"; }
+repl_count() { dc exec -T postgres-primary \
   psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming'"; }
 
 check "nginx -> pgbouncer SELECT 1" 1 psql_via_nginx 6432

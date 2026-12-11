@@ -33,6 +33,8 @@ jobs:
           openssl rand -base64 756 > secrets/mongo-keyfile
       - name: Up
         run: docker compose up -d --build --wait
+      - name: Init Mongo replica set
+        run: docker compose run --rm mongo-init
       - name: Smoke
         run: scripts/smoke.sh
       - name: Logs on failure
