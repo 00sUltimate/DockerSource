@@ -1,0 +1,19 @@
+# 운영용 mongodb exporter. MongoDB 각 멤버 EC2 에서 대상 컨테이너와 같은 호스트에 띄운다:
+#   docker compose -f exporters/mongodb/compose.yaml up -d
+# network_mode: host + 127.0.0.1 대상: 대상 컨테이너가 호스트에 publish 한 포트를 loopback 으로 읽어 docker 브리지 · 서비스 이름에
+# 의존하지 않는다. host network 라 포트 9216 는 publish 없이 열리므로 모니터링 EC2 보안 그룹에서만 허용한다.
+# 필요한 환경변수 (비밀번호는 인자가 아니라 환경변수로만): MONGO_MONITOR_USER, MONGO_MONITOR_PASSWORD
+services:
+  mongodb-exporter:
+    image: percona/mongodb_exporter:0.55.0
+    network_mode: host
+    environment:
+      # 멤버마다 자기 호스트만 읽는다 (directConnection).
+      MONGODB_URI: mongodb://127.0.0.1:27017/admin?directConnection=true
+      MONGODB_USER: ${MONGO_MONITOR_USER:?}
+      MONGODB_PASSWORD: ${MONGO_MONITOR_PASSWORD:?}
+    command: ["--collector.diagnosticdata", "--collector.replicasetstatus"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]

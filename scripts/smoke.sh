@@ -23,7 +23,7 @@ psql_via_nginx() { dc exec -T -e PGPASSWORD postgres-primary \
   psql -h nginx -p "$1" -U "$APP_DB_USER" -d "$POSTGRES_DB" -Atc 'SELECT 1'; }
 redis_via_nginx() { dc exec -T -e REDISCLI_AUTH redis redis-cli --no-auth-warning -h nginx "$@"; }
 # 컨테이너에 이미 있는 환경변수로 eval 안에서 인증한다.
-mongo_eval() { dc exec -T mongo mongosh --quiet --eval \
+mongo_eval() { dc exec -T -e MONGO_MONITOR_USER mongo mongosh --quiet --eval \
   "db.getSiblingDB('admin').auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD); $1"; }
 repl_count() { dc exec -T postgres-primary \
   psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming'"; }
@@ -53,6 +53,9 @@ retry_check "mongo rs.status().ok == 1" 1 mongo_ok
 metric() { # 서비스:포트, 지표 이름 -> 값 (줄 "이름 값" 또는 "이름{...} 값")
   dc exec -T nginx wget -qO- "http://$1/metrics" | awk -v m="$2" '$1 == m || index($1, m "{") == 1 { print $2; exit }'
 }
+metric_has() { # 서비스:포트, 줄 정규식 -> 있으면 1
+  dc exec -T nginx wget -qO- "http://$1/metrics" | grep -Eq "$2" && echo 1 || echo 0
+}
 exp_check() { retry_check "$1" 1 "$2"; }
 pg_up() { metric postgres-exporter:9187 pg_up; }
 pg_replica_up() { metric postgres-exporter-replica:9187 pg_up; }
@@ -61,7 +64,14 @@ redis_up() { metric redis-exporter:9121 redis_up; }
 mongo_up() { metric mongodb-exporter:9216 mongodb_up; }
 nginx_up() { metric nginx-exporter:9113 nginx_up; }
 node_build() { metric node-exporter:9100 node_exporter_build_info; }
+# pg_stat_replication 은 pg_monitor 권한이 있어야 다른 세션의 행이 보인다 (replica 1개 = 값이 있다).
+pg_repl() { metric_has postgres-exporter:9187 '^pg_stat_replication_[a-z_]+(\{| )'; }
+mongo_rs() { metric_has mongodb-exporter:9216 '^mongodb_rs_[a-z_]+(\{| )'; }
+node_fs() { metric_has node-exporter:9100 '^node_filesystem_size_bytes\{[^}]*mountpoint="/"[^}]*\} '; }
 exp_check "postgres_exporter pg_up 1 (primary)" pg_up
+exp_check "postgres_exporter pg_stat_replication metric (needs pg_monitor)" pg_repl
+exp_check "mongodb_exporter mongodb_rs_* metric" mongo_rs
+exp_check "node_exporter filesystem_size mountpoint=/" node_fs
 exp_check "postgres_exporter pg_up 1 (replica)" pg_replica_up
 exp_check "pgbouncer_exporter pgbouncer_up 1" pgb_up
 exp_check "redis_exporter redis_up 1" redis_up
@@ -70,10 +80,12 @@ exp_check "nginx_exporter nginx_up 1" nginx_up
 exp_check "node_exporter node_exporter_build_info 1" node_build
 
 # exporter 계정은 superuser 가 아니고 pg_monitor 멤버다. Mongo 는 clusterMonitor 와 local read 만 가진다.
-pg_monitor_role() { dc exec -T postgres-primary psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
-  "SELECT rolsuper, pg_has_role(rolname, 'pg_monitor', 'member') FROM pg_roles WHERE rolname = '$MONITOR_DB_USER'"; }
+pg_monitor_role() { dc exec -T postgres-primary psql -v mon="$MONITOR_DB_USER" -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At <<'SQL'
+SELECT rolsuper, pg_has_role(rolname, 'pg_monitor', 'member') FROM pg_roles WHERE rolname = :'mon'
+SQL
+}
 check "postgres monitor role: not superuser, pg_monitor member" "f|t" pg_monitor_role
-mongo_monitor_roles() { mongo_eval "db.getSiblingDB('admin').getUser('$MONGO_MONITOR_USER').roles.map(r => r.role + '@' + r.db).sort().join(',')"; }
+mongo_monitor_roles() { mongo_eval "db.getSiblingDB('admin').getUser(process.env.MONGO_MONITOR_USER).roles.map(r => r.role + '@' + r.db).sort().join(',')"; }
 check "mongo monitor roles" "clusterMonitor@admin,read@local" mongo_monitor_roles
 
 [ "$fail" -eq 0 ] && echo "smoke passed"

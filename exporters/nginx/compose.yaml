@@ -1,0 +1,15 @@
+# 운영용 nginx exporter. Nginx EC2 에서 대상 컨테이너와 같은 호스트에 띄운다:
+#   docker compose -f exporters/nginx/compose.yaml up -d
+# network_mode: host + 127.0.0.1 대상: 대상 컨테이너가 호스트에 publish 한 포트를 loopback 으로 읽어 docker 브리지 · 서비스 이름에
+# 의존하지 않는다. host network 라 포트 9113 는 publish 없이 열리므로 모니터링 EC2 보안 그룹에서만 허용한다.
+# 필요한 환경변수 (비밀번호는 인자가 아니라 환경변수로만): 없음
+# 8081 (/nginx_status) 은 nginx 컨테이너가 호스트에 publish 해야 한다. loopback 은 status.conf 가 허용한다.
+services:
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:1.5.4
+    network_mode: host
+    command: ["--nginx.scrape-uri=http://127.0.0.1:8081/nginx_status"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]

@@ -1,0 +1,17 @@
+# 운영용 postgres exporter. PG primary · replica EC2 에서 대상 컨테이너와 같은 호스트에 띄운다:
+#   docker compose -f exporters/postgres/compose.yaml up -d
+# network_mode: host + 127.0.0.1 대상: 대상 컨테이너가 호스트에 publish 한 포트를 loopback 으로 읽어 docker 브리지 · 서비스 이름에
+# 의존하지 않는다. host network 라 포트 9187 는 publish 없이 열리므로 모니터링 EC2 보안 그룹에서만 허용한다.
+# 필요한 환경변수 (비밀번호는 인자가 아니라 환경변수로만): MONITOR_DB_USER, MONITOR_DB_PASSWORD
+services:
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    network_mode: host
+    environment:
+      DATA_SOURCE_URI: 127.0.0.1:5432/postgres?sslmode=disable
+      DATA_SOURCE_USER: ${MONITOR_DB_USER:?}
+      DATA_SOURCE_PASS: ${MONITOR_DB_PASSWORD:?}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
