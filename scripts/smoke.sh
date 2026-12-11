@@ -48,5 +48,33 @@ mongo_ok() { mongo_eval 'rs.status().ok'; }
 retry_check "primary has 1 streaming replica" 1 repl_count
 retry_check "mongo rs.status().ok == 1" 1 mongo_ok
 
+# exporter 는 이미지에 셸이 없고 호스트 포트도 열지 않으므로 nginx 컨테이너 (busybox wget) 에서 이름으로 읽는다.
+# 대상이 준비되기 전에는 *_up 이 0 이라 retry_check 로 기다린다.
+metric() { # 서비스:포트, 지표 이름 -> 값 (줄 "이름 값" 또는 "이름{...} 값")
+  dc exec -T nginx wget -qO- "http://$1/metrics" | awk -v m="$2" '$1 == m || index($1, m "{") == 1 { print $2; exit }'
+}
+exp_check() { retry_check "$1" 1 "$2"; }
+pg_up() { metric postgres-exporter:9187 pg_up; }
+pg_replica_up() { metric postgres-exporter-replica:9187 pg_up; }
+pgb_up() { metric pgbouncer-exporter:9127 pgbouncer_up; }
+redis_up() { metric redis-exporter:9121 redis_up; }
+mongo_up() { metric mongodb-exporter:9216 mongodb_up; }
+nginx_up() { metric nginx-exporter:9113 nginx_up; }
+node_build() { metric node-exporter:9100 node_exporter_build_info; }
+exp_check "postgres_exporter pg_up 1 (primary)" pg_up
+exp_check "postgres_exporter pg_up 1 (replica)" pg_replica_up
+exp_check "pgbouncer_exporter pgbouncer_up 1" pgb_up
+exp_check "redis_exporter redis_up 1" redis_up
+exp_check "mongodb_exporter mongodb_up 1" mongo_up
+exp_check "nginx_exporter nginx_up 1" nginx_up
+exp_check "node_exporter node_exporter_build_info 1" node_build
+
+# exporter 계정은 superuser 가 아니고 pg_monitor 멤버다. Mongo 는 clusterMonitor 와 local read 만 가진다.
+pg_monitor_role() { dc exec -T postgres-primary psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
+  "SELECT rolsuper, pg_has_role(rolname, 'pg_monitor', 'member') FROM pg_roles WHERE rolname = '$MONITOR_DB_USER'"; }
+check "postgres monitor role: not superuser, pg_monitor member" "f|t" pg_monitor_role
+mongo_monitor_roles() { mongo_eval "db.getSiblingDB('admin').getUser('$MONGO_MONITOR_USER').roles.map(r => r.role + '@' + r.db).sort().join(',')"; }
+check "mongo monitor roles" "clusterMonitor@admin,read@local" mongo_monitor_roles
+
 [ "$fail" -eq 0 ] && echo "smoke passed"
 exit "$fail"

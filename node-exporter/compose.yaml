@@ -1,0 +1,11 @@
+# 운영용 node exporter. 모든 EC2 에서 띄운다: docker compose -f node-exporter/compose.yaml up -d
+# 호스트 네트워크 · PID 와 루트 읽기 전용 마운트로 컨테이너가 아니라 호스트 지표를 읽는다. 포트 9100.
+services:
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    network_mode: host
+    pid: host
+    command: ["--path.rootfs=/host"]
+    volumes:
+      - /:/host:ro,rslave
+    restart: unless-stopped

@@ -11,6 +11,8 @@ services:
       REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:?}
       APP_DB_USER: ${APP_DB_USER:?}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?}
+      MONITOR_DB_USER: ${MONITOR_DB_USER:?}
+      MONITOR_DB_PASSWORD: ${MONITOR_DB_PASSWORD:?}
       PG_HBA_REPLICATION_CIDRS: ${PG_HBA_REPLICATION_CIDRS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
     volumes:
       - pg-primary:/var/lib/postgresql/data
@@ -47,6 +49,8 @@ services:
       PGBOUNCER_DB_NAME: ${POSTGRES_DB:?}
       PGBOUNCER_DB_USER: ${APP_DB_USER:?}
       PGBOUNCER_DB_PASSWORD: ${APP_DB_PASSWORD:?}
+      PGBOUNCER_STATS_USER: ${PGBOUNCER_STATS_USER:?}
+      PGBOUNCER_STATS_PASSWORD: ${PGBOUNCER_STATS_PASSWORD:?}
     depends_on:
       postgres-primary:
         condition: service_healthy
@@ -88,6 +92,8 @@ services:
     environment:
       MONGO_REPLSET: ${MONGO_REPLSET:?}
       MONGO_RS_MEMBERS: ${MONGO_RS_MEMBERS:?}
+      MONGO_MONITOR_USER: ${MONGO_MONITOR_USER:?}
+      MONGO_MONITOR_PASSWORD: ${MONGO_MONITOR_PASSWORD:?}
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:?}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:?}
     depends_on:
@@ -117,6 +123,81 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # exporter 들. 이미지에 셸이 없어 healthcheck 는 두지 않고, 대상이 준비된 뒤 뜨도록 depends_on 만 둔다.
+  # 비밀번호는 인자가 아니라 환경변수로만 넘긴다. 운영에서는 각 호스트가 같은 이미지 · 환경변수로 실행한다 (README).
+  # 로컬은 호스트 포트를 열지 않고 smoke 가 nginx 컨테이너에서 이름으로 읽는다.
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    # 운영 정의는 node-exporter/compose.yaml (network_mode: host). 로컬은 포트 충돌과 CI 차이를 피해 일반 네트워크로 띄우므로
+    # 네트워크 지표는 호스트가 아니라 컨테이너 것이다. 나머지 (pid · 루트 마운트) 는 운영과 같다.
+    pid: host
+    command: ["--path.rootfs=/host"]
+    volumes:
+      - /:/host:ro,rslave
+    restart: unless-stopped
+
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    environment:
+      DATA_SOURCE_URI: postgres-primary:5432/postgres?sslmode=disable
+      DATA_SOURCE_USER: ${MONITOR_DB_USER:?}
+      DATA_SOURCE_PASS: ${MONITOR_DB_PASSWORD:?}
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # replica 에도 같은 계정으로 붙는다 (복제로 따라온다).
+  postgres-exporter-replica:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    environment:
+      DATA_SOURCE_URI: postgres-replica:5432/postgres?sslmode=disable
+      DATA_SOURCE_USER: ${MONITOR_DB_USER:?}
+      DATA_SOURCE_PASS: ${MONITOR_DB_PASSWORD:?}
+    depends_on:
+      postgres-replica:
+        condition: service_healthy
+    restart: unless-stopped
+
+  pgbouncer-exporter:
+    image: quay.io/prometheuscommunity/pgbouncer-exporter:v0.12.1
+    environment:
+      # 비밀번호가 URI 에 들어가므로 URL 에 안전한 문자만 쓴다.
+      PGBOUNCER_EXPORTER_CONNECTION_STRING: postgres://${PGBOUNCER_STATS_USER:?}:${PGBOUNCER_STATS_PASSWORD:?}@pgbouncer:6432/pgbouncer?sslmode=disable
+    depends_on:
+      pgbouncer:
+        condition: service_started
+    restart: unless-stopped
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.99.0
+    environment:
+      REDIS_ADDR: redis://redis:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  mongodb-exporter:
+    image: percona/mongodb_exporter:0.55.0
+    environment:
+      # 비밀번호가 URI 에 들어가므로 URL 에 안전한 문자만 쓴다. 계정은 mongo-init 이 만든다 (그 전에는 mongodb_up 0).
+      MONGODB_URI: mongodb://${MONGO_MONITOR_USER:?}:${MONGO_MONITOR_PASSWORD:?}@mongo:27017/admin?directConnection=true
+    command: ["--collector.diagnosticdata", "--collector.replicasetstatus"]
+    depends_on:
+      mongo:
+        condition: service_healthy
+    restart: unless-stopped
+
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:1.5.4
+    command: ["--nginx.scrape-uri=http://nginx:8081/nginx_status"]
+    depends_on:
+      nginx:
+        condition: service_healthy
+    restart: unless-stopped
 
 secrets:
   mongo-keyfile:
