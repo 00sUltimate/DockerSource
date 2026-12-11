@@ -1,0 +1,3 @@
+# 로컬 compose 용. 형식은 file_sd (README). 운영은 모니터링 EC2 에서 이 파일을 호스트 IP 로 바꿔 마운트한다.
+- targets: ["node-exporter:9100"]
+  labels: {target: "node:db", role: db}

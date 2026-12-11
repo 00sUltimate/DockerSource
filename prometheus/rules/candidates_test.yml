@@ -1,0 +1,51 @@
+# promtool test rules prometheus/rules/candidates_test.yml
+rule_files:
+  - candidates.yml
+evaluation_interval: 15s
+tests:
+  - name: postgres lock waiters fire above 5 for 30s
+    interval: 15s
+    input_series:
+      - series: 'pg_stat_activity_count{instance="a:9187", state="active", wait_event_type="Lock"}'
+        values: "6+0x20"
+      - series: 'pg_stat_activity_count{instance="b:9187", state="active", wait_event_type="Lock"}'
+        values: "5+0x20"
+    alert_rule_test:
+      - eval_time: 15s
+        alertname: PostgresLockWaiters
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: PostgresLockWaiters
+        exp_alerts:
+          - exp_labels: {instance: "a:9187", target: "postgres:main", severity: critical}
+
+  - name: redis memory is notify_only and ignores maxmemory 0
+    interval: 15s
+    input_series:
+      - series: 'redis_memory_used_bytes{instance="r:9121"}'
+        values: "80+0x30"
+      - series: 'redis_memory_max_bytes{instance="r:9121"}'
+        values: "100+0x30"
+      - series: 'redis_memory_used_bytes{instance="u:9121"}'
+        values: "80+0x30"
+      - series: 'redis_memory_max_bytes{instance="u:9121"}'
+        values: "0+0x30"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: RedisMemoryHigh
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: RedisMemoryHigh
+        exp_alerts:
+          - exp_labels: {instance: "r:9121", target: "redis:main", severity: warning, notify_only: "true"}
+
+  - name: target down keeps the target label and is notify_only
+    interval: 15s
+    input_series:
+      - series: 'up{job="redis", instance="r:9121", target="redis:main"}'
+        values: "0+0x40"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: TargetDown
+        exp_alerts:
+          - exp_labels: {job: redis, instance: "r:9121", target: "redis:main", severity: warning, notify_only: "true"}

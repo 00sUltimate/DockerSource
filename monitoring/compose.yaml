@@ -1,0 +1,62 @@
+# 운영용 모니터링 (Prometheus · Alertmanager · Grafana). 모니터링 EC2 에서:
+#   docker compose -f monitoring/compose.yaml up -d --build
+# Alertmanager · Grafana 는 127.0.0.1 로만 publish 한다 (Grafana 는 SSM 포트 포워딩 등으로 접속).
+# Prometheus 9090 은 AIOps Agent (다른 EC2) 가 PromQL 로 조회하므로 호스트 인터페이스로 publish 한다 (PROMETHEUS_BIND_ADDR, 기본 0.0.0.0).
+# Prometheus 자체는 인증이 없다: 9090 은 보안 그룹으로 AIOps Agent EC2 (와 필요 시 Bastion) 에서만 허용한다.
+# Agent 웹훅 포트는 모니터링 EC2 에서 온 요청만 허용한다 (보안 그룹).
+# 필요한 환경변수 (값은 이 파일 · 이미지에 없다): GF_SECURITY_ADMIN_PASSWORD, AIOPS_WEBHOOK_URL, AIOPS_WEBHOOK_TOKEN
+# 선택: PROMETHEUS_BIND_ADDR, WAS_SD_NAME (Cloud Map 이름, 비우면 WAS job 없음), WAS_SD_PORT, PROMETHEUS_RETENTION_TIME, PROMETHEUS_RETENTION_SIZE
+# 대상 파일: MONITORING_TARGETS_DIR (기본 /etc/monitoring/targets) 의 node · postgres · pgbouncer · redis · mongodb · nginx .yml (README).
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+services:
+  prometheus:
+    <<: *hardening
+    build: ../prometheus
+    environment:
+      - WAS_SD_NAME
+      - WAS_SD_PORT
+      - PROMETHEUS_RETENTION_TIME
+      - PROMETHEUS_RETENTION_SIZE
+    ports:
+      - "${PROMETHEUS_BIND_ADDR:-0.0.0.0}:9090:9090"
+    volumes:
+      - prometheus-data:/prometheus
+      - ${MONITORING_TARGETS_DIR:-/etc/monitoring/targets}:/etc/prometheus/targets:ro
+    tmpfs:
+      - /run/prometheus:uid=65534,gid=65534,mode=0700
+
+  alertmanager:
+    <<: *hardening
+    build: ../alertmanager
+    environment:
+      - AIOPS_WEBHOOK_URL
+      - AIOPS_WEBHOOK_TOKEN
+    ports:
+      - "127.0.0.1:9093:9093"
+    volumes:
+      - alertmanager-data:/alertmanager
+    tmpfs:
+      - /run/alertmanager:uid=65534,gid=65534,mode=0700
+
+  grafana:
+    <<: *hardening
+    build: ../grafana
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+    tmpfs:
+      - /tmp
+    depends_on: [prometheus]
+
+volumes:
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:

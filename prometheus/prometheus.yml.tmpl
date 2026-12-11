@@ -1,0 +1,27 @@
+# entrypoint.sh 가 __ALERTMANAGER_ADDR__ 를 채우고 WAS job 을 뒤에 덧붙인다 (그래서 scrape_configs 가 마지막 키여야 한다).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/rules/candidates.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["__ALERTMANAGER_ADDR__"]
+
+# 대상 목록은 이미지에 없다. /etc/prometheus/targets/<job>.yml 을 마운트한다 (README).
+scrape_configs:
+  - job_name: node
+    file_sd_configs: [{files: [/etc/prometheus/targets/node.yml]}]
+  - job_name: postgres
+    file_sd_configs: [{files: [/etc/prometheus/targets/postgres.yml]}]
+  - job_name: pgbouncer
+    file_sd_configs: [{files: [/etc/prometheus/targets/pgbouncer.yml]}]
+  - job_name: redis
+    file_sd_configs: [{files: [/etc/prometheus/targets/redis.yml]}]
+  - job_name: mongodb
+    file_sd_configs: [{files: [/etc/prometheus/targets/mongodb.yml]}]
+  - job_name: nginx
+    file_sd_configs: [{files: [/etc/prometheus/targets/nginx.yml]}]

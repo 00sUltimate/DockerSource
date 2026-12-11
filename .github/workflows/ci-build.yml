@@ -17,6 +17,17 @@ jobs:
       - uses: actions/checkout@v4
       - name: Compose config
         run: docker compose --env-file .env.example config -q
+      - name: Ops fragments config
+        run: |
+          for f in monitoring/compose.yaml node-exporter/compose.yaml exporters/*/compose.yaml; do
+            docker compose --env-file .env.example -f "$f" config -q
+          done
+      # promtool 은 prometheus/Dockerfile 의 베이스와 같은 버전을 쓴다.
+      - name: Prometheus rules (check + unit test)
+        run: |
+          for c in "check rules candidates.yml" "test rules candidates_test.yml"; do
+            docker run --rm -v "$PWD/prometheus/rules:/rules:ro" -w /rules --entrypoint promtool prom/prometheus:v3.17.0 $c
+          done
       - name: Build images
         run: docker compose --env-file .env.example build
 

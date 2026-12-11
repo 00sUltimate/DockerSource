@@ -1,0 +1,2 @@
+- targets: ["nginx-exporter:9113"]
+  labels: {target: "nginx:db-proxy"}
