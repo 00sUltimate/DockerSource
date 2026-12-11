@@ -1,0 +1,8 @@
+# shortcut: 업스트림 이름을 기동 시점에 한 번만 해석한다. 백엔드 IP 가 바뀌면 재기동 필요, 동적 해석이 필요해지면 resolver + 변수 proxy_pass 로.
+upstream pgbouncer { server ${PGBOUNCER_UPSTREAM}; }
+upstream postgres_direct { server ${POSTGRES_UPSTREAM}; }
+upstream redis { server ${REDIS_UPSTREAM}; }
+
+server { listen 6432; proxy_pass pgbouncer; }
+server { listen 5432; proxy_pass postgres_direct; }
+server { listen 6379; proxy_pass redis; }

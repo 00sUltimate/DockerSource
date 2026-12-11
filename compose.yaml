@@ -1,0 +1,123 @@
+# 로컬 검증용. 운영에서는 각 EC2 가 이미지 하나씩 받아 실행한다.
+services:
+  postgres-primary:
+    build: ./postgres
+    environment:
+      PG_ROLE: primary
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      REPLICATION_USER: ${REPLICATION_USER:?}
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:?}
+      PG_HBA_REPLICATION_CIDRS: ${PG_HBA_REPLICATION_CIDRS:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+    volumes:
+      - pg-primary:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  postgres-replica:
+    build: ./postgres
+    environment:
+      PG_ROLE: replica
+      PRIMARY_HOST: postgres-primary
+      POSTGRES_USER: ${POSTGRES_USER:?}
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      REPLICATION_USER: ${REPLICATION_USER:?}
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:?}
+    volumes:
+      - pg-replica:/var/lib/postgresql/data
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  pgbouncer:
+    build: ./pgbouncer
+    environment:
+      PGBOUNCER_DB_HOST: postgres-primary
+      PGBOUNCER_DB_NAME: ${POSTGRES_DB:?}
+      PGBOUNCER_DB_USER: ${POSTGRES_USER:?}
+      PGBOUNCER_DB_PASSWORD: ${POSTGRES_PASSWORD:?}
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+
+  redis:
+    build: ./redis
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_MAXMEMORY: ${REDIS_MAXMEMORY:-256mb}
+    healthcheck:
+      test: ["CMD-SHELL", "[ -z \"$$REDIS_PASSWORD\" ] || export REDISCLI_AUTH=\"$$REDIS_PASSWORD\"; redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mongo:
+    build: ./mongodb
+    environment:
+      MONGO_REPLSET: ${MONGO_REPLSET:?}
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:?}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:?}
+    volumes:
+      - mongo-data:/data/db
+    secrets:
+      - mongo-keyfile
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --quiet --eval 'db.adminCommand({ping: 1}).ok' | grep -q 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # 한 번 돌고 끝나는 replica set 초기화. 이미 초기화돼 있으면 아무것도 하지 않는다.
+  mongo-init:
+    build: ./mongodb
+    entrypoint: ["rs-init.sh"]
+    environment:
+      MONGO_REPLSET: ${MONGO_REPLSET:?}
+      MONGO_RS_MEMBERS: ${MONGO_RS_MEMBERS:?}
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:?}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:?}
+    depends_on:
+      mongo:
+        condition: service_healthy
+    restart: "no"
+
+  nginx:
+    build: ./nginx
+    environment:
+      PGBOUNCER_UPSTREAM: pgbouncer:6432
+      POSTGRES_UPSTREAM: postgres-primary:5432
+      REDIS_UPSTREAM: redis:6379
+    ports:
+      - "127.0.0.1:${HOST_PGBOUNCER_PORT:-6432}:6432"
+      - "127.0.0.1:${HOST_POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${HOST_REDIS_PORT:-6379}:6379"
+    depends_on:
+      pgbouncer:
+        condition: service_started
+      postgres-primary:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8081/nginx_status"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+secrets:
+  mongo-keyfile:
+    file: ${MONGO_KEYFILE_PATH:-./secrets/mongo-keyfile}
+
+volumes:
+  pg-primary:
+  pg-replica:
+  mongo-data:
