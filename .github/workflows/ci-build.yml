@@ -1,0 +1,45 @@
+name: CI Build & Smoke
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compose config
+        run: docker compose --env-file .env.example config -q
+      - name: Build images
+        run: docker compose --env-file .env.example build
+
+  smoke:
+    name: Smoke
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare env and keyFile
+        run: |
+          cp .env.example .env
+          mkdir secrets
+          openssl rand -base64 756 > secrets/mongo-keyfile
+      - name: Up
+        run: docker compose up -d --build --wait
+      - name: Init Mongo replica set
+        run: docker compose run --rm mongo-init
+      - name: Smoke
+        run: scripts/smoke.sh
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Down
+        if: always()
+        run: docker compose down -v

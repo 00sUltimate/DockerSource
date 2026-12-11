@@ -1,0 +1,9 @@
+# shortcut: 업스트림 이름을 기동 시점에 한 번만 해석한다. 백엔드 IP 가 바뀌면 재기동 필요, 동적 해석이 필요해지면 resolver + 변수 proxy_pass 로.
+# proxy_timeout 은 유휴 연결 끊김 기준이다 (기본 10분). 풀 연결은 1시간, Flyway · Batch 의 장시간 쿼리가 오가는 PG 직결은 6시간.
+upstream pgbouncer { server ${PGBOUNCER_UPSTREAM}; }
+upstream postgres_direct { server ${POSTGRES_UPSTREAM}; }
+upstream redis { server ${REDIS_UPSTREAM}; }
+
+server { listen 6432; proxy_pass pgbouncer; proxy_timeout 1h; }
+server { listen 5432; proxy_pass postgres_direct; proxy_timeout 6h; }
+server { listen 6379; proxy_pass redis; proxy_timeout 1h; }
