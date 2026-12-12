@@ -230,6 +230,72 @@ services:
       nginx:
         condition: service_healthy
 
+  # 모니터링. 운영 실행 정의는 monitoring/compose.yaml 이다 (README). 로컬은 Cloud Map 이 없어 WAS_SD_NAME 을 비워 WAS job 이 빠진다.
+  # AIOPS_WEBHOOK_URL 은 로컬에 수신 서버가 없어도 된다 (알림이 발화할 때만 전송을 시도한다).
+  prometheus:
+    <<: *hardening
+    build: ./prometheus
+    environment:
+      ALERTMANAGER_ADDR: ${ALERTMANAGER_ADDR:-alertmanager:9093}
+      WAS_SD_NAME: ${WAS_SD_NAME:-}
+      WAS_SD_PORT: ${WAS_SD_PORT:-8081}
+    ports:
+      - "127.0.0.1:${HOST_PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - prometheus-data:/prometheus
+      - ./prometheus/targets/local:/etc/prometheus/targets:ro
+    tmpfs:
+      - /run/prometheus:uid=65534,gid=65534,mode=0700
+    depends_on:
+      alertmanager:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  alertmanager:
+    <<: *hardening
+    build: ./alertmanager
+    environment:
+      AIOPS_WEBHOOK_URL: ${AIOPS_WEBHOOK_URL:?}
+      AIOPS_WEBHOOK_TOKEN: ${AIOPS_WEBHOOK_TOKEN:?}
+    ports:
+      - "127.0.0.1:${HOST_ALERTMANAGER_PORT:-9093}:9093"
+    volumes:
+      - alertmanager-data:/alertmanager
+    tmpfs:
+      - /run/alertmanager:uid=65534,gid=65534,mode=0700
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9093/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  grafana:
+    <<: *hardening
+    build: ./grafana
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:?}
+      PROMETHEUS_URL: ${PROMETHEUS_URL:-http://prometheus:9090}
+    ports:
+      - "127.0.0.1:${HOST_GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+    tmpfs:
+      - /tmp
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      # 첫 기동의 SQLite 마이그레이션이 느린 디스크에서는 수 분 걸린다.
+      start_period: 600s
+
 secrets:
   mongo-keyfile:
     file: ${MONGO_KEYFILE_PATH:-./secrets/mongo-keyfile}
@@ -238,3 +304,6 @@ volumes:
   pg-primary:
   pg-replica:
   mongo-data:
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:

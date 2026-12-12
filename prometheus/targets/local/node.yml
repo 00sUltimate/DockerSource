@@ -1,0 +1,4 @@
+# 로컬 compose 용. 형식은 file_sd (README). 운영은 모니터링 EC2 에서 이 파일을 호스트 IP 로 바꿔 마운트한다.
+# role 은 postgres · pgbouncer · redis · mongodb · nginx 중 하나 (호스트가 맡은 역할). 로컬 node-exporter 는 하나라 postgres 로 둔다.
+- targets: ["node-exporter:9100"]
+  labels: {target: "node:postgres", role: postgres}

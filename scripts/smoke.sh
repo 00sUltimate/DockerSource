@@ -88,5 +88,32 @@ check "postgres monitor role: not superuser, pg_monitor member" "f|t" pg_monitor
 mongo_monitor_roles() { mongo_eval "db.getSiblingDB('admin').getUser(process.env.MONGO_MONITOR_USER).roles.map(r => r.role + '@' + r.db).sort().join(',')"; }
 check "mongo monitor roles" "clusterMonitor@admin,read@local" mongo_monitor_roles
 
+# 모니터링. Prometheus · Alertmanager 는 nginx 컨테이너 (busybox wget) 에서 이름으로 읽는다.
+# 대상은 prometheus/targets/local 의 7개다. 첫 scrape 가 끝나기 전에는 health 가 비어 있어 retry_check 로 기다린다.
+prom_api() { dc exec -T nginx wget -qO- "http://prometheus:9090/api/v1/$1"; }
+prom_targets_up() {
+  health=$(prom_api 'targets?state=active' | grep -o '"health":"[a-z]*"')
+  n=$(printf '%s\n' "$health" | grep -c '"up"' || true)
+  bad=$(printf '%s\n' "$health" | grep -vc '"up"' || true)
+  if [ "$n" -ge 7 ] && [ "$bad" -eq 0 ]; then echo 1; else echo "up=$n other=$bad"; fi
+}
+prom_rules_loaded() {
+  rules=$(prom_api rules)
+  n=$(printf '%s' "$rules" | grep -o '"type":"alerting"' | wc -l)
+  want=$(grep -c '^      - alert:' prometheus/rules/candidates.yml)
+  if printf '%s' "$rules" | grep -q '"name":"candidates"' && ! printf '%s' "$rules" | grep -q '"health":"err"' && [ "$n" -eq "$want" ]; then echo 1; else echo "alerting rules=$n want=$want"; fi
+}
+prom_has_alertmanager() { prom_api alertmanagers | grep -q '"activeAlertmanagers":\[{' && echo 1 || echo 0; }
+# 비밀번호는 grafana 컨테이너 안의 환경변수에서 읽고 이 셸 · 출력에는 나오지 않는다.
+# 예외: Basic 헤더가 컨테이너 안 wget 인자 (그 컨테이너의 /proc) 에 남는다. 로컬 · CI 전용 smoke 라 허용한다 (운영에서 쓰지 않는다).
+grafana_ds_health() {
+  dc exec -T grafana sh -c 'wget -qO- --header "Authorization: Basic $(printf "admin:%s" "$GF_SECURITY_ADMIN_PASSWORD" | base64 | tr -d "\n")" http://127.0.0.1:3000/api/datasources/uid/prometheus/health' \
+    | grep -q '"status":"OK"' && echo 1 || echo 0
+}
+retry_check "prometheus file_sd targets all up" 1 prom_targets_up
+retry_check "prometheus candidates rules loaded" 1 prom_rules_loaded
+retry_check "prometheus sees alertmanager" 1 prom_has_alertmanager
+retry_check "grafana prometheus datasource health OK" 1 grafana_ds_health
+
 [ "$fail" -eq 0 ] && echo "smoke passed"
 exit "$fail"

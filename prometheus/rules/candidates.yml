@@ -1,0 +1,104 @@
+# 명세 1-8 의 "후보 감지" 규칙. 정책 (Agent) 이 임계값을 판정하므로 여기 값은 정책 기본값보다 낮고 `for` 는 더 짧다 [가정].
+# 정책 기본값 → 후보: CPU 70%→60%, p95 800ms→600ms, 5xx 2%→1.5%, PG 커넥션 80%→70%, PG CPU 75%→65%, 락 대기 10→5,
+# Redis 80%→70%. 지속은 3분→2분, 2분→1분, 5분→3분 등. 지표 이름은 각 exporter 출력에서 확인한 것이다.
+# notify_only="true" 는 Alertmanager 가 알림 전용 수신자로 보낸다 (AI 트리거 없음).
+groups:
+  - name: candidates
+    rules:
+      # ---- ECS WAS (Micrometer) ----
+      - alert: WasCpuHigh
+        expr: avg by (target) (process_cpu_usage{job="was"}) > 0.6
+        for: 2m
+        labels: {target: "ecs:was-api", severity: warning}
+      - alert: WasLatencyP95High
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{job="was"}[2m]))) > 0.6
+        for: 2m
+        labels: {target: "ecs:was-api", severity: warning}
+      - alert: Was5xxRatioHigh
+        expr: |
+          sum(rate(http_server_requests_seconds_count{job="was", status=~"5.."}[1m]))
+          / sum(rate(http_server_requests_seconds_count{job="was"}[1m])) > 0.015
+        for: 1m
+        labels: {target: "ecs:was-api", severity: critical}
+      # 태스크당 요청률 규칙은 넣지 않는다: 기준인 태스크당 처리량이 부하측정 (WBS 5.3 · 6.2) 전까지 미확정이다.
+      # 축소 후보 (A10). 요청 조건 (처리량의 30%) 은 같은 이유로 빼고 CPU 만 본다. Agent 가 정책으로 최종 판정한다.
+      - alert: WasScaleInCandidate
+        expr: avg(process_cpu_usage{job="was"}) < 0.3
+        for: 10m
+        labels: {target: "ecs:was-api", severity: info}
+
+      # ---- PostgreSQL ----
+      # 커넥션은 상태와 무관하게 센다 (max_connections 가 제한하는 것이 전체 세션 수다).
+      - alert: PostgresConnectionsHigh
+        expr: |
+          sum by (instance) (pg_stat_activity_count)
+          / max by (instance) (pg_settings_max_connections) > 0.7
+        for: 1m
+        labels: {target: "postgres:main", severity: warning}
+      - alert: PostgresHostCpuHigh
+        expr: 1 - avg by (instance) (rate(node_cpu_seconds_total{role="postgres", mode="idle"}[2m])) > 0.65
+        for: 3m
+        labels: {target: "postgres:main", severity: warning}
+      - alert: PostgresLockWaiters
+        expr: sum by (instance) (pg_stat_activity_count{wait_event_type="Lock"}) > 5
+        for: 30s
+        labels: {target: "postgres:main", severity: critical}
+
+      # ---- PgBouncer ----
+      # 평균 대기 > 100ms 조건은 Agent 정책이 판정한다. 후보는 대기 클라이언트 유무만 본다.
+      - alert: PgBouncerClientsWaiting
+        expr: sum by (instance) (pgbouncer_pools_client_waiting_connections) > 0
+        for: 30s
+        labels: {target: "pgbouncer:main", severity: warning}
+
+      # ---- Redis (알림 전용) ----
+      # maxmemory 0 (무제한) 이면 오른쪽이 걸러져 발화하지 않는다.
+      - alert: RedisMemoryHigh
+        expr: redis_memory_used_bytes / (redis_memory_max_bytes > 0) > 0.7
+        for: 3m
+        labels: {target: "redis:main", severity: warning, notify_only: "true"}
+
+      # ---- Nginx DB 프록시 (알림 전용) ----
+      # nginx_up == 0 은 exporter 는 살았는데 stub_status 를 못 읽는 경우 (nginx 가 죽은 경우) 다.
+      - alert: NginxDown
+        expr: |
+          up{job="nginx"} == 0
+          or nginx_up == 0
+          or up{job="node", role="nginx"} == 0
+        for: 1m
+        labels: {target: "nginx:db-proxy", severity: critical, notify_only: "true"}
+
+      # ---- 공통 ----
+      # 수집 공백이 길면 Agent 가 STALE 로 보류하므로 운영자에게도 알린다 (명세 1-8 예외). target 은 대상 파일의 라벨이다.
+      - alert: TargetDown
+        expr: up == 0
+        for: 5m
+        labels: {severity: warning, notify_only: "true"}
+
+      # 대상 파일이 비었거나 없으면 up 시리즈 자체가 없어 TargetDown 도 나가지 않는다 (조용한 실패). job 별로 시리즈 부재를 잡는다.
+      # WAS job 은 Cloud Map 이 없는 로컬에서 빠지고 (WAS_SD_NAME 비움) 부재가 정상이라 넣지 않는다.
+      # node 는 역할별 대상이 섞여 있어 job 단위로만 본다.
+      - alert: TargetsAbsent
+        expr: absent(up{job="node"})
+        for: 5m
+        labels: {target: "node:all", severity: warning, notify_only: "true"}
+      - alert: TargetsAbsent
+        expr: absent(up{job="postgres"})
+        for: 5m
+        labels: {target: "postgres:main", severity: warning, notify_only: "true"}
+      - alert: TargetsAbsent
+        expr: absent(up{job="pgbouncer"})
+        for: 5m
+        labels: {target: "pgbouncer:main", severity: warning, notify_only: "true"}
+      - alert: TargetsAbsent
+        expr: absent(up{job="redis"})
+        for: 5m
+        labels: {target: "redis:main", severity: warning, notify_only: "true"}
+      - alert: TargetsAbsent
+        expr: absent(up{job="mongodb"})
+        for: 5m
+        labels: {target: "mongodb:main", severity: warning, notify_only: "true"}
+      - alert: TargetsAbsent
+        expr: absent(up{job="nginx"})
+        for: 5m
+        labels: {target: "nginx:db-proxy", severity: warning, notify_only: "true"}

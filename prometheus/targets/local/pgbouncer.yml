@@ -1,0 +1,2 @@
+- targets: ["pgbouncer-exporter:9127"]
+  labels: {target: "pgbouncer:main"}

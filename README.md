@@ -53,6 +53,33 @@ Endless Trip 데이터 계층 (PostgreSQL · PgBouncer · Redis · MongoDB · Ng
 | MongoDB 각 멤버 | mongo + mongodb-exporter + node-exporter |
 | NAT · Bastion · 모니터링 · AIOps Agent | node-exporter 만 |
 
+## 모니터링
+
+모니터링 EC2 에서 도는 세 이미지. 공식 이미지를 버전 고정으로 감싸 설정만 구워 넣는다 (운영 호스트 IP · 비밀은 이미지에 없다). 컨테이너는 `read_only` · `cap_drop: [ALL]` · `no-new-privileges` 이고 entrypoint 가 PID 1 (`exec`) 이다.
+
+| 폴더 | 베이스 | 포트 | 필수 환경변수 | 선택 환경변수 |
+|---|---|---|---|---|
+| `prometheus/` | `prom/prometheus:v3.17.0` | 9090 | | `ALERTMANAGER_ADDR` (기본 `alertmanager:9093`), `WAS_SD_NAME` (Cloud Map DNS 이름, 비우면 WAS job 없음), `WAS_SD_PORT` (기본 8081), `PROMETHEUS_RETENTION_TIME` (15d), `PROMETHEUS_RETENTION_SIZE` (8GB) |
+| `alertmanager/` | `prom/alertmanager:v0.35.1` | 9093 | `AIOPS_WEBHOOK_URL`, `AIOPS_WEBHOOK_TOKEN` | |
+| `grafana/` | `grafana/grafana:13.4.0` | 3000 | `GF_SECURITY_ADMIN_PASSWORD` (비우거나 `admin` 이면 기동 실패) | `PROMETHEUS_URL` (기본 `http://prometheus:9090`) |
+
+- 15초 수집 · 평가. 보존은 시간 · 크기 중 먼저 닿는 쪽 (데이터는 `/prometheus` 볼륨). entrypoint 가 설정을 렌더하고 `promtool check config` (Alertmanager 는 `amtool check-config`) 를 통과해야 `exec` 한다. env 값은 호스트명 · 포트 형식만 허용하고 아니면 종료한다.
+- **대상 파일**: job 별 `file_sd` 파일을 `/etc/prometheus/targets/` 에 마운트한다 — `node.yml` · `postgres.yml` · `pgbouncer.yml` · `redis.yml` · `mongodb.yml` · `nginx.yml` (없으면 그 job 은 대상 0개). 형식과 로컬 예시는 `prometheus/targets/local/`:
+  ```yaml
+  - targets: ["10.0.1.10:9187"]
+    labels: {target: "postgres:main"}          # postgres:main · pgbouncer:main · redis:main · nginx:db-proxy · mongodb:main
+  - targets: ["10.0.1.10:9100"]                 # node 는 역할 라벨 role 도 둔다
+    labels: {target: "node:postgres", role: postgres}
+  ```
+  `role` 허용 값은 `postgres` · `pgbouncer` · `redis` · `mongodb` · `nginx` (규칙은 `postgres` 와 `nginx` 만 읽는다. 호스트가 둘 이상의 역할이면 가장 중요한 하나). `target` 은 알림 규칙 · Alertmanager `group_by` 가 쓴다. postgres primary · replica 는 같은 `postgres:main` 이고 `instance` 로 구분한다.
+- **WAS**: `WAS_SD_NAME` 이 있으면 `dns_sd_configs` (type A) 로 `<WAS_SD_NAME>:<WAS_SD_PORT>/actuator/prometheus` 를 수집하고 `target="ecs:was-api"` 를 붙인다. 로컬에는 Cloud Map 이 없어 비워 둔다 (WAS 규칙은 지표가 없어 발화하지 않는다).
+- **알림 규칙** `prometheus/rules/candidates.yml`: 명세 1-8 감지 표의 후보 감지 규칙 (정책 기본값보다 낮은 값 · 짧은 `for`, 파일 머리말에 기준). 모든 규칙에 `target` · `severity` 가 있고 Redis · Nginx · `TargetDown` 은 `notify_only="true"` 다. 대상 파일이 비어 있거나 없으면 `up` 시리즈가 없어 `TargetDown` 이 나가지 않으므로 job 별 `TargetsAbsent` (`absent(up{job=...})`, 5m) 가 대신 알린다 (WAS job 은 로컬에서 빠지는 게 정상이라 제외). 태스크당 요청률 규칙은 처리량 미확정이라 없다. 단위 테스트: `promtool test rules` (아래).
+- **Alertmanager**: 수신자는 AIOps Agent 웹훅 (`POST /internal/v1/alerts`, `Authorization: Bearer`). 기본은 `aiops-agent`, `notify_only="true"` 는 같은 URL · 토큰의 `aiops-agent-notify` (재알림 12h). `send_resolved: true`. URL · 토큰은 entrypoint 가 tmpfs (`/run/alertmanager`, 0600) 에 쓰고 env 에서 지운 뒤 `url_file` · `credentials_file` 로 참조한다 — 이미지 · 프로세스 인자 · 로그에 남지 않는다 (컨테이너 정의의 env 는 compose 가 전달한 그대로 남는다). 토큰이 없으면 기동 실패.
+- **Grafana**: 익명 접근 · 회원가입 끔. 관리자 비밀번호는 `GF_SECURITY_ADMIN_PASSWORD` 또는 파일 `GF_SECURITY_ADMIN_PASSWORD__FILE` 중 하나 (필수, 값이 `admin` 이면 기동 실패). **env 를 바꿔도 기존 볼륨 (`grafana.db`) 의 비밀번호는 바뀌지 않는다** — 교체는 `docker compose exec grafana grafana cli admin reset-admin-password '<새 비밀번호>'` 후 env 도 같은 값으로 맞춘다. Prometheus 데이터소스 (uid `prometheus`) 와 대시보드 1개 (`grafana/dashboards/overview.json`: job up, PG 커넥션 비율, PgBouncer `cl_waiting`, Redis 메모리, node CPU, WAS p95 · 5xx) 를 provisioning 한다. 첫 기동은 SQLite 마이그레이션으로 느린 디스크에서 수 분 걸린다.
+- **운영 조각** `monitoring/compose.yaml`: `docker compose -f monitoring/compose.yaml up -d --build`. 대상 파일 디렉터리는 `MONITORING_TARGETS_DIR` (기본 `/etc/monitoring/targets`). 세 서비스가 compose 네트워크에서 이름으로 서로를 찾는다. Alertmanager · Grafana 는 호스트에 `127.0.0.1` 로만 publish 한다 (Grafana 는 SSM 포트 포워딩 등으로 접속). Prometheus 9090 은 AIOps Agent 가 PromQL 로 조회하므로 `PROMETHEUS_BIND_ADDR` (기본 `0.0.0.0`) 로 publish 한다 — **Prometheus 자체는 인증이 없으니 9090 은 보안 그룹으로 AIOps Agent EC2 (와 필요 시 Bastion) 에서만 허용한다.** 필수 env (`GF_SECURITY_ADMIN_PASSWORD` · `AIOPS_WEBHOOK_URL` · `AIOPS_WEBHOOK_TOKEN`) 는 `${NAME:?}` 라 비어 있으면 config 단계에서 실패하고, 값은 실행하는 셸 · env 파일에서 받는다. 대상 디렉터리가 없으면 (빈 디렉터리를 만들지 않고) 기동이 실패한다. 세 서비스 모두 루트 compose 와 같은 healthcheck 가 있다.
+- **보안 그룹**: exporter 포트 (9100 · 9187 · 9127 · 9121 · 9216 · 9113) 는 모니터링 EC2 에서만, Agent 웹훅 포트는 모니터링 EC2 에서 온 요청만 허용한다. Agent 는 ALB 에 노출하지 않는다.
+- 규칙 검증 (이미지 없이): `docker run --rm -v "$PWD/prometheus/rules:/rules:ro" -w /rules --entrypoint promtool prom/prometheus:v3.17.0 test rules candidates_test.yml` (`check rules candidates.yml` 도 같은 방식).
+
 ## 로컬 실행 · 스모크
 
 ```sh
@@ -64,7 +91,9 @@ scripts/smoke.sh                                      # 실패하면 0 이 아�
 docker compose down -v                                # 정리
 ```
 
-스모크는 Nginx 경유 PgBouncer · PG 직결 `SELECT 1`, Redis `PING` · `maxmemory-policy`, primary 의 streaming replica 1개, Mongo `rs.status().ok` 와 모든 exporter 의 `*_up 1`, exporter 계정 권한 (PG `rolsuper` = false · `pg_monitor` 멤버, Mongo 역할 = `clusterMonitor@admin` + `read@local`) 을 검사한다.
+스모크는 Nginx 경유 PgBouncer · PG 직결 `SELECT 1`, Redis `PING` · `maxmemory-policy`, primary 의 streaming replica 1개, Mongo `rs.status().ok` 와 모든 exporter 의 `*_up 1`, exporter 계정 권한 (PG `rolsuper` = false · `pg_monitor` 멤버, Mongo 역할 = `clusterMonitor@admin` + `read@local`), 모니터링 (Prometheus file_sd 대상 7개 전부 `up`, `candidates` 규칙 그룹 로드, Alertmanager 연결, Grafana 데이터소스 헬스) 을 검사한다. 로컬 웹훅 수신 서버는 두지 않아 Alertmanager → Agent 전달은 검사하지 않는다. Grafana 첫 기동은 수 분 걸린다.
+
+호스트 포트 (`127.0.0.1`): Prometheus 9090 · Alertmanager 9093 · Grafana 3000 (`HOST_*_PORT` 로 바꾼다).
 
 ## 운영 메모
 
