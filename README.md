@@ -82,19 +82,21 @@ Endless Trip 데이터 계층 (PostgreSQL · PgBouncer · Redis · MongoDB · Ng
 
 ## NAT 인스턴스
 
-NAT Gateway 대신 EC2 한 대에서 Private subnet 의 아웃바운드를 MASQUERADE 한다 (`nat/`). 이미지는 alpine + iptables (nft 백엔드) 이고 호스트 netns 에 전용 체인 두 개만 만든다.
+NAT Gateway 대신 EC2 한 대에서 Private subnet 의 아웃바운드를 MASQUERADE 한다 (`nat/`). 이미지는 amazonlinux:2023 (태그 고정) + `iptables-nft` · `iproute` (버전 고정) 이고, 호스트 netns 에 전용 체인 두 개와 상위 체인의 점프 두 개를 만든다.
 
 ```sh
 NAT_SOURCE_CIDRS=10.0.10.0/24,10.0.11.0/24 docker compose -f nat/compose.yaml up -d --build
 ```
 
-- 환경변수: `NAT_SOURCE_CIDRS` (필수, 공백 · 쉼표 구분 IPv4 CIDR), `NAT_OUT_IFACE` (선택, 비우면 기본 경로의 인터페이스). 형식이 틀리면 (여러 줄 값 포함) 기동 실패한다.
+- 환경변수: `NAT_SOURCE_CIDRS` (필수, 공백 · 쉼표 구분 IPv4 CIDR, 접두사 8 이상), `NAT_OUT_IFACE` (선택, 비우면 기본 경로의 인터페이스, 없는 인터페이스면 기동 실패), `NAT_FORWARD_PARENT` (`DOCKER-USER` 기본 · `FORWARD`), `NAT_RECONCILE_SECONDS` (기본 30). 형식이 틀리면 (여러 줄 값 포함) 기동 실패한다.
+- `NAT_FORWARD_PARENT` 는 지정한 체인이 없으면 `FORWARD` 로 대체하지 않고 기동 실패한다. 이유: legacy 백엔드 호스트에서는 nft 쪽에 `DOCKER-USER` 가 없어, 몰래 `FORWARD` 에 붙이면 Docker 의 `FORWARD DROP` 에 버려지는데도 healthy 로 보인다.
 - 운영 조각은 `network_mode: host`, `cap_drop: ALL` + `NET_ADMIN` 만 (NET_RAW 불필요), read_only. `ip_forward` 가 1 이 아니면 기동 실패한다 (컨테이너가 쓰지 않는다. Docker 데몬이 켠다).
+- 복구: 대기 중 `NAT_RECONCILE_SECONDS` 마다 기대 규칙 전체를 `iptables -C` 로 대조해 빠진 게 있으면 다시 채운다. healthcheck 도 같은 대조다.
 - Terraform 쪽 전제 (이 조각이 하지 않는다): EC2 소스/대상 확인 해제, Private 라우팅 테이블의 `0.0.0.0/0` -> 이 인스턴스, 자동 복구 (ASG · 재시작).
-- 체인: `nat` 테이블 `NATINST-POST` (POSTROUTING 에서 점프), `filter` 테이블 `NATINST-FWD` (`DOCKER-USER` 가 있으면 거기서, 없으면 `FORWARD` 에서 점프). 기동마다 체인을 비우고 다시 채우며 점프는 한 번만 들어간다.
-- Fail-Static: 컨테이너를 중지 · 재시작해도 규칙은 남는다 (이미 열린 연결과 Private 의 아웃바운드 유지). 제거: `iptables -t nat -D POSTROUTING -j NATINST-POST; iptables -t nat -F NATINST-POST; iptables -t nat -X NATINST-POST`, 같은 방식으로 `iptables -D DOCKER-USER -j NATINST-FWD` (또는 `FORWARD`) 후 `-F` · `-X NATINST-FWD`.
-- 호스트의 `iptables` 가 legacy 백엔드면 이미지 (nft) 의 규칙과 따로 보인다. nft 백엔드 호스트 (Amazon Linux 2023) 를 쓴다.
-- 로컬 검증: `scripts/smoke-nat.sh` — `nat/compose.local.yaml` 의 격리된 망 (client · nat · target) 에서 MASQUERADE 경유 접속, target 이 보는 상대 IP, 재시작 멱등, 규칙을 비웠을 때의 음성, env 거부를 검사한다. 호스트 iptables 는 건드리지 않는다.
+- 체인: `nat` 테이블 `NATINST-POST` (POSTROUTING 에서 점프), `filter` 테이블 `NATINST-FWD` (`NAT_FORWARD_PARENT` 에서 점프). 체인과 규칙은 `iptables-restore --noflush` 한 번으로 바뀌고 점프는 한 번만 들어간다.
+- Fail-Static: 컨테이너를 중지 · 재시작해도 규칙을 지우지 않는다 (이미 열린 연결과 Private 의 아웃바운드 유지). 이 동작은 로컬 smoke 로 검증하지 않았다 (restart 는 netns 가 유지돼 구분되지 않고, 호스트 netns 는 건드리지 않는다). 제거: `iptables -t nat -D POSTROUTING -j NATINST-POST; iptables -t nat -F NATINST-POST; iptables -t nat -X NATINST-POST`, 같은 방식으로 `iptables -D DOCKER-USER -j NATINST-FWD` (또는 `FORWARD`) 후 `-F` · `-X NATINST-FWD`.
+- 이미지의 iptables 는 호스트 AL2023 의 iptables 버전 (1.8.8, nft 백엔드) 과 같게 유지한다. 호스트를 올리면 이미지 (`nat/Dockerfile` 의 태그 · 패키지 버전) 도 같이 올린다. 빌드 중 `iptables -V` 가 `v1.8.8 (nf_tables)` 가 아니면 실패한다.
+- 로컬 검증: `scripts/smoke-nat.sh` — `nat/compose.local.yaml` 의 격리된 망 (client · nat · target, Docker 호스트처럼 `DOCKER-USER` · `FORWARD DROP` 을 흉내) 에서 MASQUERADE 경유 접속, target 이 보는 상대 IP, 재시작 멱등, 각 체인을 비웠을 때의 음성, 규칙 복구, env 거부를 검사한다. 호스트 iptables 는 건드리지 않는다.
 
 ## 로컬 실행 · 스모크
 

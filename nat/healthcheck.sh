@@ -1,6 +1,3 @@
 #!/bin/sh
-# 점프 규칙 두 개와 MASQUERADE 규칙이 살아 있는지 확인한다.
-set -eu
-iptables -t nat -C POSTROUTING -j NATINST-POST
-iptables -t nat -S NATINST-POST | grep -q -- '-j MASQUERADE'
-iptables -S | grep -q -- '^-A .* -j NATINST-FWD'
+# 기대 규칙 (체인 안 규칙 전체 + 점프 두 개) 을 entrypoint 와 같은 env 로 다시 계산해 -C 로 대조한다.
+exec entrypoint.sh check

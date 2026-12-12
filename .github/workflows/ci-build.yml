@@ -61,6 +61,7 @@ jobs:
   smoke-nat:
     name: Smoke NAT
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: build
     steps:
       - uses: actions/checkout@v4

@@ -7,9 +7,20 @@ services:
   nat:
     build: .
     image: nat-instance:local
+    # Docker 호스트를 흉내 낸다: DOCKER-USER 를 만들고 FORWARD 기본 정책을 DROP 으로 둔다 (이미 있으면 건너뜀).
+    # 그래야 NATINST-FWD 가 실제로 포워딩 판정에 영향을 주는지 검증할 수 있다.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        iptables -n -L DOCKER-USER >/dev/null 2>&1 || { iptables -N DOCKER-USER && iptables -A DOCKER-USER -j RETURN && iptables -I FORWARD -j DOCKER-USER; }
+        iptables -P FORWARD DROP
+        exec entrypoint.sh
     environment:
       NAT_SOURCE_CIDRS: 10.250.10.0/24
       NAT_OUT_IFACE: ""
+      # 평소에는 길게 둬 음성 검증과 겹치지 않게 하고, smoke 의 복구 검증만 짧게 덮어쓴다.
+      NAT_RECONCILE_SECONDS: ${NAT_RECONCILE_SECONDS:-300}
     sysctls:
       net.ipv4.ip_forward: 1
     networks:
