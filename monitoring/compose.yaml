@@ -4,7 +4,7 @@
 # Prometheus 9090 은 AIOps Agent (다른 EC2) 가 PromQL 로 조회하므로 호스트 인터페이스로 publish 한다 (PROMETHEUS_BIND_ADDR, 기본 0.0.0.0).
 # Prometheus 자체는 인증이 없다: 9090 은 보안 그룹으로 AIOps Agent EC2 (와 필요 시 Bastion) 에서만 허용한다.
 # Agent 웹훅 포트는 모니터링 EC2 에서 온 요청만 허용한다 (보안 그룹).
-# 필요한 환경변수 (값은 이 파일 · 이미지에 없다): GF_SECURITY_ADMIN_PASSWORD, AIOPS_WEBHOOK_URL, AIOPS_WEBHOOK_TOKEN
+# 필요한 환경변수 (값은 이 파일 · 이미지에 없고, 없으면 config 단계에서 실패한다): GF_SECURITY_ADMIN_PASSWORD, AIOPS_WEBHOOK_URL, AIOPS_WEBHOOK_TOKEN
 # 선택: PROMETHEUS_BIND_ADDR, WAS_SD_NAME (Cloud Map 이름, 비우면 WAS job 없음), WAS_SD_PORT, PROMETHEUS_RETENTION_TIME, PROMETHEUS_RETENTION_SIZE
 # 대상 파일: MONITORING_TARGETS_DIR (기본 /etc/monitoring/targets) 의 node · postgres · pgbouncer · redis · mongodb · nginx .yml (README).
 x-hardening: &hardening
@@ -26,35 +26,59 @@ services:
       - "${PROMETHEUS_BIND_ADDR:-0.0.0.0}:9090:9090"
     volumes:
       - prometheus-data:/prometheus
-      - ${MONITORING_TARGETS_DIR:-/etc/monitoring/targets}:/etc/prometheus/targets:ro
+      # 디렉터리가 없으면 docker 가 빈 디렉터리를 만들어 대상 0개로 조용히 뜨므로 만들지 않게 해 기동을 실패시킨다.
+      - type: bind
+        source: ${MONITORING_TARGETS_DIR:-/etc/monitoring/targets}
+        target: /etc/prometheus/targets
+        read_only: true
+        bind: {create_host_path: false}
     tmpfs:
       - /run/prometheus:uid=65534,gid=65534,mode=0700
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   alertmanager:
     <<: *hardening
     build: ../alertmanager
     environment:
-      - AIOPS_WEBHOOK_URL
-      - AIOPS_WEBHOOK_TOKEN
+      AIOPS_WEBHOOK_URL: ${AIOPS_WEBHOOK_URL:?}
+      AIOPS_WEBHOOK_TOKEN: ${AIOPS_WEBHOOK_TOKEN:?}
     ports:
       - "127.0.0.1:9093:9093"
     volumes:
       - alertmanager-data:/alertmanager
     tmpfs:
       - /run/alertmanager:uid=65534,gid=65534,mode=0700
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9093/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   grafana:
     <<: *hardening
     build: ../grafana
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD
+      GF_SECURITY_ADMIN_PASSWORD: ${GF_SECURITY_ADMIN_PASSWORD:?}
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
       - grafana-data:/var/lib/grafana
     tmpfs:
       - /tmp
-    depends_on: [prometheus]
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      # 첫 기동의 SQLite 마이그레이션이 느린 디스크에서는 수 분 걸린다.
+      start_period: 600s
 
 volumes:
   prometheus-data:

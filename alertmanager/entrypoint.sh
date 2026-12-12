@@ -7,11 +7,10 @@ die() { echo "$1" >&2; exit 1; }
 
 [ -n "${AIOPS_WEBHOOK_TOKEN:-}" ] || die "AIOPS_WEBHOOK_TOKEN is required"
 [ -n "${AIOPS_WEBHOOK_URL:-}" ] || die "AIOPS_WEBHOOK_URL is required"
-printf '%s' "$AIOPS_WEBHOOK_URL" | grep -Eq '^https?://[^[:space:]]+$' \
-  || die "AIOPS_WEBHOOK_URL must be a single-line http(s) URL"
-# 헤더에 들어가는 값이라 공백 · 줄바꿈이 있으면 거부한다.
-printf '%s' "$AIOPS_WEBHOOK_TOKEN" | grep -Eq '^[^[:space:]]+$' \
-  || die "AIOPS_WEBHOOK_TOKEN must not contain whitespace"
+# 파일에 그대로 쓰이고 토큰은 헤더 값이 되므로 공백 · 줄바꿈이 있는 값은 거부한다 (case 패턴은 줄바꿈도 걸러낸다).
+case "$AIOPS_WEBHOOK_URL" in http://?*|https://?*) ;; *) die "AIOPS_WEBHOOK_URL must be an http(s) URL" ;; esac
+case "$AIOPS_WEBHOOK_URL" in *[[:space:]]*) die "AIOPS_WEBHOOK_URL must not contain whitespace" ;; esac
+case "$AIOPS_WEBHOOK_TOKEN" in *[[:space:]]*) die "AIOPS_WEBHOOK_TOKEN must not contain whitespace" ;; esac
 
 umask 077
 printf '%s' "$AIOPS_WEBHOOK_URL" > /run/alertmanager/url

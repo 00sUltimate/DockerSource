@@ -100,10 +100,12 @@ prom_targets_up() {
 prom_rules_loaded() {
   rules=$(prom_api rules)
   n=$(printf '%s' "$rules" | grep -o '"type":"alerting"' | wc -l)
-  if printf '%s' "$rules" | grep -q '"name":"candidates"' && [ "$n" -gt 0 ]; then echo 1; else echo "alerting rules=$n"; fi
+  want=$(grep -c '^      - alert:' prometheus/rules/candidates.yml)
+  if printf '%s' "$rules" | grep -q '"name":"candidates"' && ! printf '%s' "$rules" | grep -q '"health":"err"' && [ "$n" -eq "$want" ]; then echo 1; else echo "alerting rules=$n want=$want"; fi
 }
 prom_has_alertmanager() { prom_api alertmanagers | grep -q '"activeAlertmanagers":\[{' && echo 1 || echo 0; }
 # 비밀번호는 grafana 컨테이너 안의 환경변수에서 읽고 이 셸 · 출력에는 나오지 않는다.
+# 예외: Basic 헤더가 컨테이너 안 wget 인자 (그 컨테이너의 /proc) 에 남는다. 로컬 · CI 전용 smoke 라 허용한다 (운영에서 쓰지 않는다).
 grafana_ds_health() {
   dc exec -T grafana sh -c 'wget -qO- --header "Authorization: Basic $(printf "admin:%s" "$GF_SECURITY_ADMIN_PASSWORD" | base64 | tr -d "\n")" http://127.0.0.1:3000/api/datasources/uid/prometheus/health' \
     | grep -q '"status":"OK"' && echo 1 || echo 0

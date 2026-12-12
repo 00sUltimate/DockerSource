@@ -294,7 +294,7 @@ services:
       timeout: 3s
       retries: 20
       # 첫 기동의 SQLite 마이그레이션이 느린 디스크에서는 수 분 걸린다.
-      start_period: 300s
+      start_period: 600s
 
 secrets:
   mongo-keyfile:

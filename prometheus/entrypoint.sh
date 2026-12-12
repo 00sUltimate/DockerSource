@@ -2,9 +2,9 @@
 # 템플릿에 env 를 렌더하고 promtool 로 검증한 뒤 exec 로 prometheus 를 PID 1 로 띄운다.
 set -eu
 
-# 렌더 값은 설정 파일에 그대로 들어가므로 호스트명 형식만 허용한다.
-valid_host() { printf '%s' "$1" | grep -Eq '^[A-Za-z0-9.-]+$'; }
-valid_port() { printf '%s' "$1" | grep -Eq '^[0-9]{1,5}$'; }
+# 렌더 값은 설정 파일에 그대로 들어가므로 문자 부류로 판정한다 (줄 단위 grep 은 여러 줄 값을 통과시킨다).
+valid_host() { case "$1" in ''|*[!A-Za-z0-9.-]*) return 1 ;; esac; }
+valid_port() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; [ "${#1}" -le 5 ]; }
 die() { echo "$1" >&2; exit 1; }
 
 am_addr="${ALERTMANAGER_ADDR:-alertmanager:9093}"

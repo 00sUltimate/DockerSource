@@ -36,7 +36,7 @@ groups:
         for: 1m
         labels: {target: "postgres:main", severity: warning}
       - alert: PostgresHostCpuHigh
-        expr: 1 - avg by (instance) (rate(node_cpu_seconds_total{role="db", mode="idle"}[2m])) > 0.65
+        expr: 1 - avg by (instance) (rate(node_cpu_seconds_total{role="postgres", mode="idle"}[2m])) > 0.65
         for: 3m
         labels: {target: "postgres:main", severity: warning}
       - alert: PostgresLockWaiters
@@ -74,3 +74,31 @@ groups:
         expr: up == 0
         for: 5m
         labels: {severity: warning, notify_only: "true"}
+
+      # 대상 파일이 비었거나 없으면 up 시리즈 자체가 없어 TargetDown 도 나가지 않는다 (조용한 실패). job 별로 시리즈 부재를 잡는다.
+      # WAS job 은 Cloud Map 이 없는 로컬에서 빠지고 (WAS_SD_NAME 비움) 부재가 정상이라 넣지 않는다.
+      # node 는 역할별 대상이 섞여 있어 job 단위로만 본다.
+      - alert: TargetsAbsent
+        expr: absent(up{job="node"})
+        for: 5m
+        labels: {target: "node:all", severity: warning, notify_only: "true"}
+      - alert: TargetsAbsent
+        expr: absent(up{job="postgres"})
+        for: 5m
+        labels: {target: "postgres:main", severity: warning, notify_only: "true"}
+      - alert: TargetsAbsent
+        expr: absent(up{job="pgbouncer"})
+        for: 5m
+        labels: {target: "pgbouncer:main", severity: warning, notify_only: "true"}
+      - alert: TargetsAbsent
+        expr: absent(up{job="redis"})
+        for: 5m
+        labels: {target: "redis:main", severity: warning, notify_only: "true"}
+      - alert: TargetsAbsent
+        expr: absent(up{job="mongodb"})
+        for: 5m
+        labels: {target: "mongodb:main", severity: warning, notify_only: "true"}
+      - alert: TargetsAbsent
+        expr: absent(up{job="nginx"})
+        for: 5m
+        labels: {target: "nginx:db-proxy", severity: warning, notify_only: "true"}

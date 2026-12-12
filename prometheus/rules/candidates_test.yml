@@ -1,9 +1,160 @@
-# promtool test rules prometheus/rules/candidates_test.yml
+# promtool test rules prometheus/rules/candidates_test.yml  (규칙마다 발화 1 · 비발화 1 이상)
 rule_files:
   - candidates.yml
 evaluation_interval: 15s
 tests:
-  - name: postgres lock waiters fire above 5 for 30s
+  - name: WasCpuHigh fires above 0.6
+    interval: 15s
+    input_series:
+      - series: 'process_cpu_usage{job="was", instance="t1"}'
+        values: "0.7+0x40"
+      - series: 'process_cpu_usage{job="was", instance="t2"}'
+        values: "0.6+0x40"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: WasCpuHigh
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: WasCpuHigh
+        exp_alerts:
+          - exp_labels: {target: "ecs:was-api", severity: warning}
+
+  - name: WasCpuHigh stays quiet at 0.5
+    interval: 15s
+    input_series:
+      - series: 'process_cpu_usage{job="was", instance="t1"}'
+        values: "0.5+0x40"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: WasCpuHigh
+        exp_alerts: []
+
+  - name: WasLatencyP95High fires when p95 is near 1s
+    interval: 15s
+    input_series:
+      - series: 'http_server_requests_seconds_bucket{job="was", le="0.5"}'
+        values: "0+0x40"
+      - series: 'http_server_requests_seconds_bucket{job="was", le="1"}'
+        values: "0+10x40"
+      - series: 'http_server_requests_seconds_bucket{job="was", le="+Inf"}'
+        values: "0+10x40"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: WasLatencyP95High
+        exp_alerts:
+          - exp_labels: {target: "ecs:was-api", severity: warning}
+
+  - name: WasLatencyP95High stays quiet when p95 is below 0.6s
+    interval: 15s
+    input_series:
+      - series: 'http_server_requests_seconds_bucket{job="was", le="0.5"}'
+        values: "0+10x40"
+      - series: 'http_server_requests_seconds_bucket{job="was", le="1"}'
+        values: "0+10x40"
+      - series: 'http_server_requests_seconds_bucket{job="was", le="+Inf"}'
+        values: "0+10x40"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: WasLatencyP95High
+        exp_alerts: []
+
+  - name: Was5xxRatioHigh fires at 10% and not without traffic
+    interval: 15s
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="was", status="500"}'
+        values: "0+1x40"
+      - series: 'http_server_requests_seconds_count{job="was", status="200"}'
+        values: "0+9x40"
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: Was5xxRatioHigh
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: Was5xxRatioHigh
+        exp_alerts:
+          - exp_labels: {target: "ecs:was-api", severity: critical}
+
+  - name: Was5xxRatioHigh stays quiet with no traffic (0/0) or only 2xx
+    interval: 15s
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="was", status="500"}'
+        values: "5+0x40"
+      - series: 'http_server_requests_seconds_count{job="was", status="200"}'
+        values: "5+0x40"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: Was5xxRatioHigh
+        exp_alerts: []
+
+  - name: Was5xxRatioHigh stays quiet with only 2xx traffic
+    interval: 15s
+    input_series:
+      - series: 'http_server_requests_seconds_count{job="was", status="200"}'
+        values: "0+9x40"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: Was5xxRatioHigh
+        exp_alerts: []
+
+  - name: WasScaleInCandidate fires below 0.3 after 10m
+    interval: 15s
+    input_series:
+      - series: 'process_cpu_usage{job="was", instance="t1"}'
+        values: "0.2+0x80"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: WasScaleInCandidate
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: WasScaleInCandidate
+        exp_alerts:
+          - exp_labels: {target: "ecs:was-api", severity: info}
+
+  - name: WasScaleInCandidate stays quiet above 0.3
+    interval: 15s
+    input_series:
+      - series: 'process_cpu_usage{job="was", instance="t1"}'
+        values: "0.5+0x80"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: WasScaleInCandidate
+        exp_alerts: []
+
+  - name: PostgresConnectionsHigh matches per instance
+    interval: 15s
+    input_series:
+      - series: 'pg_stat_activity_count{instance="p:9187", state="active"}'
+        values: "40+0x40"
+      - series: 'pg_stat_activity_count{instance="p:9187", state="idle"}'
+        values: "31+0x40"
+      - series: 'pg_settings_max_connections{instance="p:9187"}'
+        values: "100+0x40"
+      - series: 'pg_stat_activity_count{instance="q:9187", state="idle"}'
+        values: "60+0x40"
+      - series: 'pg_settings_max_connections{instance="q:9187"}'
+        values: "100+0x40"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: PostgresConnectionsHigh
+        exp_alerts:
+          - exp_labels: {instance: "p:9187", target: "postgres:main", severity: warning}
+
+  - name: PostgresHostCpuHigh reads role=postgres only
+    interval: 15s
+    input_series:
+      - series: 'node_cpu_seconds_total{instance="n1", role="postgres", mode="idle", cpu="0"}'
+        values: "0+3x60"
+      - series: 'node_cpu_seconds_total{instance="n2", role="mongodb", mode="idle", cpu="0"}'
+        values: "0+3x60"
+      - series: 'node_cpu_seconds_total{instance="n3", role="postgres", mode="idle", cpu="0"}'
+        values: "0+7.5x60"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: PostgresHostCpuHigh
+        exp_alerts:
+          - exp_labels: {instance: "n1", target: "postgres:main", severity: warning}
+
+  - name: PostgresLockWaiters fires above 5 for 30s
     interval: 15s
     input_series:
       - series: 'pg_stat_activity_count{instance="a:9187", state="active", wait_event_type="Lock"}'
@@ -19,7 +170,20 @@ tests:
         exp_alerts:
           - exp_labels: {instance: "a:9187", target: "postgres:main", severity: critical}
 
-  - name: redis memory is notify_only and ignores maxmemory 0
+  - name: PgBouncerClientsWaiting fires on waiting clients only
+    interval: 15s
+    input_series:
+      - series: 'pgbouncer_pools_client_waiting_connections{instance="g:9127", database="app"}'
+        values: "1+0x20"
+      - series: 'pgbouncer_pools_client_waiting_connections{instance="h:9127", database="app"}'
+        values: "0+0x20"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: PgBouncerClientsWaiting
+        exp_alerts:
+          - exp_labels: {instance: "g:9127", target: "pgbouncer:main", severity: warning}
+
+  - name: RedisMemoryHigh is notify_only and ignores maxmemory 0
     interval: 15s
     input_series:
       - series: 'redis_memory_used_bytes{instance="r:9121"}'
@@ -30,6 +194,10 @@ tests:
         values: "80+0x30"
       - series: 'redis_memory_max_bytes{instance="u:9121"}'
         values: "0+0x30"
+      - series: 'redis_memory_used_bytes{instance="l:9121"}'
+        values: "50+0x30"
+      - series: 'redis_memory_max_bytes{instance="l:9121"}'
+        values: "100+0x30"
     alert_rule_test:
       - eval_time: 2m
         alertname: RedisMemoryHigh
@@ -39,13 +207,72 @@ tests:
         exp_alerts:
           - exp_labels: {instance: "r:9121", target: "redis:main", severity: warning, notify_only: "true"}
 
-  - name: target down keeps the target label and is notify_only
+  - name: NginxDown fires on all three paths
+    interval: 15s
+    input_series:
+      - series: 'up{job="nginx", instance="e:9113"}'
+        values: "0+0x20"
+      - series: 'nginx_up{instance="s:9113"}'
+        values: "0+0x20"
+      - series: 'up{job="node", role="nginx", instance="n:9100"}'
+        values: "0+0x20"
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: NginxDown
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: NginxDown
+        exp_alerts:
+          - exp_labels: {job: nginx, instance: "e:9113", target: "nginx:db-proxy", severity: critical, notify_only: "true"}
+          - exp_labels: {instance: "s:9113", target: "nginx:db-proxy", severity: critical, notify_only: "true"}
+          - exp_labels: {job: node, role: nginx, instance: "n:9100", target: "nginx:db-proxy", severity: critical, notify_only: "true"}
+
+  - name: NginxDown stays quiet when nginx is healthy and only a postgres node is down
+    interval: 15s
+    input_series:
+      - series: 'up{job="nginx", instance="e:9113"}'
+        values: "1+0x20"
+      - series: 'nginx_up{instance="s:9113"}'
+        values: "1+0x20"
+      - series: 'up{job="node", role="nginx", instance="n:9100"}'
+        values: "1+0x20"
+      - series: 'up{job="node", role="postgres", instance="p:9100"}'
+        values: "0+0x20"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: NginxDown
+        exp_alerts: []
+
+  - name: TargetDown fires after 5m and keeps the target label
     interval: 15s
     input_series:
       - series: 'up{job="redis", instance="r:9121", target="redis:main"}'
         values: "0+0x40"
+      - series: 'up{job="redis", instance="ok:9121", target="redis:main"}'
+        values: "1+0x40"
     alert_rule_test:
+      - eval_time: 4m
+        alertname: TargetDown
+        exp_alerts: []
       - eval_time: 6m
         alertname: TargetDown
         exp_alerts:
           - exp_labels: {job: redis, instance: "r:9121", target: "redis:main", severity: warning, notify_only: "true"}
+
+  - name: TargetsAbsent fires for every job without an up series
+    interval: 15s
+    input_series:
+      - series: 'up{job="redis", instance="r:9121", target="redis:main"}'
+        values: "1+0x40"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: TargetsAbsent
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: TargetsAbsent
+        exp_alerts:
+          - exp_labels: {job: node, target: "node:all", severity: warning, notify_only: "true"}
+          - exp_labels: {job: postgres, target: "postgres:main", severity: warning, notify_only: "true"}
+          - exp_labels: {job: pgbouncer, target: "pgbouncer:main", severity: warning, notify_only: "true"}
+          - exp_labels: {job: mongodb, target: "mongodb:main", severity: warning, notify_only: "true"}
+          - exp_labels: {job: nginx, target: "nginx:db-proxy", severity: warning, notify_only: "true"}
