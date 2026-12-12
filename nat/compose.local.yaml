@@ -1,0 +1,63 @@
+# 로컬 검증용 (scripts/smoke-nat.sh). 호스트 iptables 는 건드리지 않는다: 규칙은 nat 컨테이너 자기 netns 안에만 들어간다.
+#   docker compose -f nat/compose.local.yaml up -d --build --wait
+# private (internal) <- client | nat | target -> public. public 은 non-internal 이다:
+# internal 망에는 기본 경로가 없어 nat 의 NAT_OUT_IFACE 자동 탐지를 검증할 수 없기 때문이다 (target 은 외부로 나가지 않는다).
+name: nat-local
+services:
+  nat:
+    build: .
+    image: nat-instance:local
+    environment:
+      NAT_SOURCE_CIDRS: 10.250.10.0/24
+      NAT_OUT_IFACE: ""
+    sysctls:
+      net.ipv4.ip_forward: 1
+    networks:
+      private: { ipv4_address: 10.250.10.2 }
+      public: { ipv4_address: 10.250.20.2 }
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+  # 접속한 상대 IP 를 그대로 응답한다 (busybox nc, IPv4 로만 listen).
+  target:
+    image: alpine:3.25
+    command: ["nc", "-lk", "-s", "0.0.0.0", "-p", "8080", "-e", "/echo-peer.sh"]
+    volumes:
+      - ./echo-peer.sh:/echo-peer.sh:ro
+    networks:
+      public: { ipv4_address: 10.250.20.10 }
+    healthcheck:
+      test: ["CMD", "nc", "-w", "2", "127.0.0.1", "8080"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  client:
+    image: alpine:3.25
+    depends_on:
+      nat: { condition: service_healthy }
+    command: ["sh", "-c", "ip route replace default via 10.250.10.2 && exec sleep infinity"]
+    stop_signal: SIGKILL
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    networks:
+      private: { ipv4_address: 10.250.10.10 }
+    healthcheck:
+      test: ["CMD-SHELL", "ip route show default | grep -q 'via 10.250.10.2'"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+networks:
+  private:
+    internal: true
+    ipam: { config: [{ subnet: 10.250.10.0/24 }] }
+  public:
+    ipam: { config: [{ subnet: 10.250.20.0/24 }] }

@@ -1,0 +1,25 @@
+# 운영용 NAT 인스턴스 (NAT Gateway 대체). NAT EC2 에서 띄운다:
+#   docker compose -f nat/compose.yaml up -d
+# 이 조각이 하는 일: 호스트 iptables 에 전용 체인 (NATINST-POST · NATINST-FWD) 을 만들고 Private 서브넷 출발 트래픽을 MASQUERADE 한다.
+# Terraform 쪽 책임 (이 조각은 하지 않는다): EC2 소스/대상 확인 해제, Private 라우팅 테이블의 0.0.0.0/0 -> 이 인스턴스, 자동 복구 (ASG · 재시작).
+# ip_forward 는 Docker 데몬이 켜는 값이다 (컨테이너는 쓰지 않고, 1 이 아니면 기동 실패한다).
+# network_mode: host: 규칙이 호스트 netns 에 들어가야 한다. privileged 대신 NET_ADMIN 만 준다 (NET_RAW 불필요 — nft 백엔드는 netlink 만 쓴다).
+# 필요한 환경변수: NAT_SOURCE_CIDRS (공백 · 쉼표 구분 IPv4 CIDR). 선택: NAT_OUT_IFACE (비면 기본 경로의 인터페이스)
+services:
+  nat:
+    build: .
+    image: nat-instance:local
+    network_mode: host
+    environment:
+      NAT_SOURCE_CIDRS: ${NAT_SOURCE_CIDRS:?}
+      NAT_OUT_IFACE: ${NAT_OUT_IFACE:-}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

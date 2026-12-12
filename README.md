@@ -80,6 +80,22 @@ Endless Trip 데이터 계층 (PostgreSQL · PgBouncer · Redis · MongoDB · Ng
 - **보안 그룹**: exporter 포트 (9100 · 9187 · 9127 · 9121 · 9216 · 9113) 는 모니터링 EC2 에서만, Agent 웹훅 포트는 모니터링 EC2 에서 온 요청만 허용한다. Agent 는 ALB 에 노출하지 않는다.
 - 규칙 검증 (이미지 없이): `docker run --rm -v "$PWD/prometheus/rules:/rules:ro" -w /rules --entrypoint promtool prom/prometheus:v3.17.0 test rules candidates_test.yml` (`check rules candidates.yml` 도 같은 방식).
 
+## NAT 인스턴스
+
+NAT Gateway 대신 EC2 한 대에서 Private subnet 의 아웃바운드를 MASQUERADE 한다 (`nat/`). 이미지는 alpine + iptables (nft 백엔드) 이고 호스트 netns 에 전용 체인 두 개만 만든다.
+
+```sh
+NAT_SOURCE_CIDRS=10.0.10.0/24,10.0.11.0/24 docker compose -f nat/compose.yaml up -d --build
+```
+
+- 환경변수: `NAT_SOURCE_CIDRS` (필수, 공백 · 쉼표 구분 IPv4 CIDR), `NAT_OUT_IFACE` (선택, 비우면 기본 경로의 인터페이스). 형식이 틀리면 (여러 줄 값 포함) 기동 실패한다.
+- 운영 조각은 `network_mode: host`, `cap_drop: ALL` + `NET_ADMIN` 만 (NET_RAW 불필요), read_only. `ip_forward` 가 1 이 아니면 기동 실패한다 (컨테이너가 쓰지 않는다. Docker 데몬이 켠다).
+- Terraform 쪽 전제 (이 조각이 하지 않는다): EC2 소스/대상 확인 해제, Private 라우팅 테이블의 `0.0.0.0/0` -> 이 인스턴스, 자동 복구 (ASG · 재시작).
+- 체인: `nat` 테이블 `NATINST-POST` (POSTROUTING 에서 점프), `filter` 테이블 `NATINST-FWD` (`DOCKER-USER` 가 있으면 거기서, 없으면 `FORWARD` 에서 점프). 기동마다 체인을 비우고 다시 채우며 점프는 한 번만 들어간다.
+- Fail-Static: 컨테이너를 중지 · 재시작해도 규칙은 남는다 (이미 열린 연결과 Private 의 아웃바운드 유지). 제거: `iptables -t nat -D POSTROUTING -j NATINST-POST; iptables -t nat -F NATINST-POST; iptables -t nat -X NATINST-POST`, 같은 방식으로 `iptables -D DOCKER-USER -j NATINST-FWD` (또는 `FORWARD`) 후 `-F` · `-X NATINST-FWD`.
+- 호스트의 `iptables` 가 legacy 백엔드면 이미지 (nft) 의 규칙과 따로 보인다. nft 백엔드 호스트 (Amazon Linux 2023) 를 쓴다.
+- 로컬 검증: `scripts/smoke-nat.sh` — `nat/compose.local.yaml` 의 격리된 망 (client · nat · target) 에서 MASQUERADE 경유 접속, target 이 보는 상대 IP, 재시작 멱등, 규칙을 비웠을 때의 음성, env 거부를 검사한다. 호스트 iptables 는 건드리지 않는다.
+
 ## 로컬 실행 · 스모크
 
 ```sh
