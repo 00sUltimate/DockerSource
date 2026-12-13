@@ -140,6 +140,10 @@ docker compose down -v                                # 정리
 - **IAM 최소 권한** (`sts:GetCallerIdentity` 는 권한이 필요 없다):
   - `ecr:GetAuthorizationToken` — 리소스 `*`
   - `ecr:BatchCheckLayerAvailability` · `ecr:InitiateLayerUpload` · `ecr:UploadLayerPart` · `ecr:CompleteLayerUpload` · `ecr:PutImage` · `ecr:BatchGetImage` — 리소스 `arn:aws:ecr:<region>:<account>:repository/dockersource/*`
+- **main 에서만 실행된다.** 다른 브랜치에서 수동 실행하면 잡을 건너뛴다.
+- **`latest` 는 push 시점에 main head 인 커밋일 때만 갱신된다.** 재실행이나 옛 커밋 실행이 `latest` 를 과거로 돌리지 않는다. 연속 push 하면 중간 pending run 은 취소되므로 중간 커밋의 SHA 태그는 생기지 않을 수 있다.
+- 이미지는 러너 아키텍처 (linux/amd64) 로 빌드된다.
+- 레지스트리 주소의 계정 ID 가 공개 저장소의 Actions 로그에 보인다. AWS 는 계정 ID 를 비밀로 보지 않는다.
 - **이미지를 추가할 때** 워크플로의 matrix `image` 목록과 Terraform 의 ECR 리포를 같이 늘린다.
 
 ## 비밀값
