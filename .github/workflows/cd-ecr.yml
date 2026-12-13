@@ -8,10 +8,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: cd-ecr
-  cancel-in-progress: false
-
 jobs:
   push:
     name: Push ${{ matrix.image }}
@@ -19,6 +15,10 @@ jobs:
     timeout-minutes: 30
     # 다른 브랜치의 수동 실행으로 리뷰 안 된 코드가 올라가지 않게 한다.
     if: github.ref == 'refs/heads/main'
+    # job 수준이라 if 가 거짓인 run 은 그룹에 들어가 대기 중인 main run 을 취소하지 않는다.
+    concurrency:
+      group: cd-ecr-${{ matrix.image }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:

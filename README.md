@@ -132,7 +132,7 @@ docker compose down -v                                # 정리
 
 ## ECR 배포 (CD)
 
-`.github/workflows/cd-ecr.yml` 이 `main` push (PR 머지) 와 수동 실행 (`workflow_dispatch`) 때 이미지 9종 (alertmanager · grafana · mongodb · nat · nginx · pgbouncer · postgres · prometheus · redis) 을 `./<이미지>` 컨텍스트로 빌드해 Amazon ECR 에 올린다. 이미지별 잡 (matrix, `fail-fast: false`) 이라 한 이미지의 실패가 다른 이미지를 가리지 않는다. 배포 실행은 `concurrency` 로 직렬화된다. 서드파티 액션 없이 러너의 aws CLI 만 쓴다.
+`.github/workflows/cd-ecr.yml` 이 `main` push (PR 머지) 와 수동 실행 (`workflow_dispatch`) 때 이미지 9종 (alertmanager · grafana · mongodb · nat · nginx · pgbouncer · postgres · prometheus · redis) 을 `./<이미지>` 컨텍스트로 빌드해 Amazon ECR 에 올린다. 이미지별 잡 (matrix, `fail-fast: false`) 이라 한 이미지의 실패가 다른 이미지를 가리지 않는다. 배포 실행은 이미지별 `concurrency` (`cd-ecr-<이미지>`) 로 직렬화된다. 서드파티 액션 없이 러너의 aws CLI 만 쓴다.
 
 - **secret 3개** (저장소 Settings › Secrets): `AWS_ACCESS_KEY_ID` · `AWS_SECRET_ACCESS_KEY` · `AWS_REGION`. 하나라도 비면 첫 단계에서 `::error::` 로 실패한다.
 - **리포 이름**: `dockersource/<이미지>`, 태그는 커밋 SHA 와 `latest` 둘 다. 이미지 URI 는 `<계정>.dkr.ecr.<리전>.amazonaws.com/dockersource/<이미지>:<태그>`. 워크플로는 리포를 만들지 않는다 (Terraform 이 미리 만든다).
@@ -142,6 +142,7 @@ docker compose down -v                                # 정리
   - `ecr:BatchCheckLayerAvailability` · `ecr:InitiateLayerUpload` · `ecr:UploadLayerPart` · `ecr:CompleteLayerUpload` · `ecr:PutImage` · `ecr:BatchGetImage` — 리소스 `arn:aws:ecr:<region>:<account>:repository/dockersource/*`
 - **main 에서만 실행된다.** 다른 브랜치에서 수동 실행하면 잡을 건너뛴다.
 - **`latest` 는 push 시점에 main head 인 커밋일 때만 갱신된다.** 재실행이나 옛 커밋 실행이 `latest` 를 과거로 돌리지 않는다. 연속 push 하면 중간 pending run 은 취소되므로 중간 커밋의 SHA 태그는 생기지 않을 수 있다.
+- 어떤 커밋의 run 이 실패하거나 (`[skip ci]` 등으로) 생기지 않으면 `latest` 는 그 전 커밋에 머문다. 실패한 run 을 재실행하거나 다음 머지로 갱신된다.
 - 이미지는 러너 아키텍처 (linux/amd64) 로 빌드된다.
 - 레지스트리 주소의 계정 ID 가 공개 저장소의 Actions 로그에 보인다. AWS 는 계정 ID 를 비밀로 보지 않는다.
 - **이미지를 추가할 때** 워크플로의 matrix `image` 목록과 Terraform 의 ECR 리포를 같이 늘린다.
