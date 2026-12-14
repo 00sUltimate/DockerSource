@@ -19,7 +19,7 @@ jobs:
         run: docker compose --env-file .env.example config -q
       - name: Ops fragments config
         run: |
-          for f in monitoring/compose.yaml node-exporter/compose.yaml nat/compose.yaml exporters/*/compose.yaml; do
+          for f in monitoring/compose.yaml node-exporter/compose.yaml exporters/*/compose.yaml; do
             docker compose --env-file .env.example -f "$f" config -q
           done
       # promtool 은 prometheus/Dockerfile 의 베이스와 같은 버전을 쓴다.
@@ -31,7 +31,6 @@ jobs:
       - name: Build images
         run: |
           docker compose --env-file .env.example build
-          docker compose --env-file .env.example -f nat/compose.yaml build
 
   smoke:
     name: Smoke
@@ -56,17 +55,3 @@ jobs:
       - name: Down
         if: always()
         run: docker compose down -v
-
-  # 데이터 스택과 독립이라 따로 돈다. 규칙은 컨테이너 netns 안에만 들어간다.
-  smoke-nat:
-    name: Smoke NAT
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs: build
-    steps:
-      - uses: actions/checkout@v4
-      - name: Smoke
-        run: scripts/smoke-nat.sh
-      - name: Logs on failure
-        if: failure()
-        run: docker compose -f nat/compose.local.yaml logs --no-color

@@ -80,23 +80,67 @@ Endless Trip 데이터 계층 (PostgreSQL · PgBouncer · Redis · MongoDB · Ng
 - **보안 그룹**: exporter 포트 (9100 · 9187 · 9127 · 9121 · 9216 · 9113) 는 모니터링 EC2 에서만, Agent 웹훅 포트는 모니터링 EC2 에서 온 요청만 허용한다. Agent 는 ALB 에 노출하지 않는다.
 - 규칙 검증 (이미지 없이): `docker run --rm -v "$PWD/prometheus/rules:/rules:ro" -w /rules --entrypoint promtool prom/prometheus:v3.17.0 test rules candidates_test.yml` (`check rules candidates.yml` 도 같은 방식).
 
-## NAT 인스턴스
+## NAT 인스턴스 (Terraform user_data 인계 요구사항)
 
-NAT Gateway 대신 EC2 한 대에서 Private subnet 의 아웃바운드를 MASQUERADE 한다 (`nat/`). 이미지는 amazonlinux:2023 (태그 고정) + `iptables-nft` · `iproute` (버전 고정) 이고, 호스트 netns 에 전용 체인 두 개와 상위 체인의 점프 두 개를 만든다.
+NAT Gateway 대신 EC2 한 대에서 Private subnet 의 아웃바운드를 MASQUERADE 한다 (관리형 NAT Gateway 로 바꾸지 않는다). 이 저장소는 NAT 이미지를 만들지 않는다 — NAT 동작은 이 저장소 밖의 Terraform 이 NAT EC2 의 user_data 로 구성한다. 예전 `dockersource/nat` ECR 리포는 더 이상 갱신되지 않는다 (리포 삭제는 Terraform 쪽). 운영에서 받지 않는다. 아래는 user_data 가 보장해야 하는 요구사항이다.
+
+- Terraform 리소스 몫: EC2 소스/대상 확인 해제, Private 라우팅 테이블의 `0.0.0.0/0` -> 이 인스턴스, 자동 복구 (ASG · 재시작).
+- `net.ipv4.ip_forward=1` 을 영속 설정한다 (`/etc/sysctl.d/`).
+- Private 서브넷 CIDR 만 MASQUERADE 한다 (`nat` 테이블 POSTROUTING, 출구 인터페이스는 기본 경로의 인터페이스). ENI 가 여럿이면 출구 인터페이스를 명시 지정하고, 없는 인터페이스면 실패한다.
+- FORWARD 정책이 DROP 일 때 (Docker 가 있으면 보통 그렇다) 그 CIDR 의 나가는 트래픽과 `ESTABLISHED,RELATED` 응답이 통과하도록 허용한다.
+- CIDR 은 IPv4 형식, 접두사 8 이상이다 (`0.0.0.0/0` 같은 넓은 값 금지) — Terraform variable validation 등으로 막는다.
+- 멱등 · 재적용: cloud-init user_data 는 첫 부팅에만 돈다. 그래서 user_data 는 스크립트 · systemd oneshot 서비스 · timer 를 깔고 `systemctl enable --now` 만 한다. 재부팅 · 자동 복구 뒤에는 서비스가, 외부 요인으로 규칙이 지워지면 timer 가 (멱등이라 중복 없이) 다시 채운다.
+- Fail-Static: 서비스를 중지해도 규칙을 지우지 않는다 (`ExecStop` 없음. 열린 연결 유지). `iptables-services` 의 save/restore 는 쓰지 않는다 (stop 시 flush 로 위반되고, restore 가 Docker 체인을 덮을 수 있다).
+- 전제 (`DOCKER-USER` · 기본 경로 · `ip_forward=1`) 가 깨지면 실패하고 성공으로 보이지 않는다 (`FORWARD` 로 몰래 대체하지 않는다). 유닛 실패는 감시 대상이다.
+- CIDR · 스크립트 변경은 인스턴스 교체로 반영한다 (예: `user_data_replace_on_change = true` 또는 ASG 인스턴스 교체). 실행 중인 인스턴스에서 스크립트를 고치지 않는다 — 예시는 규칙을 더하기만 한다. 수동 제거: `iptables -t nat -D POSTROUTING -s <CIDR> -o <IF> -j MASQUERADE`, `DOCKER-USER` 의 두 규칙도 같은 식으로 `-D`.
+- NAT EC2 에 Docker 가 있으면 (node-exporter 를 띄우므로 보통 있다) Docker 가 `FORWARD` 기본 정책을 DROP 으로 바꿀 수 있다. 허용은 `DOCKER-USER` 에 두고, 이 체인은 Docker 기동 뒤에 생기므로 `After=docker.service`. iptables 백엔드 (nft · legacy) 도 Docker 와 같아야 한다.
+
+참고용 최소 예시 (예시. AL2023 · iptables-nft 기준, CIDR 은 예. 스크립트와 서비스 · timer 를 systemd 가 도는 격리 컨테이너 (가짜 docker.service) 에서 확인했다. 실제 EC2 · cloud-init · Docker 데몬에서는 확인 안 함):
+
+`/usr/local/sbin/nat-apply.sh` (실행 권한):
 
 ```sh
-NAT_SOURCE_CIDRS=10.0.10.0/24,10.0.11.0/24 docker compose -f nat/compose.yaml up -d --build
+#!/bin/bash
+# 멱등: 몇 번 돌려도 규칙이 중복되지 않는다. 전제가 깨지면 실패한다 (FORWARD 로 몰래 대체하지 않음).
+set -eu
+CIDRS="10.0.10.0/24 10.0.11.0/24"
+IF=${NAT_OUT_IFACE:-$(ip route show default | awk '{print $5; exit}')}
+ip link show "${IF:?no default route}" >/dev/null
+[ "$(sysctl -n net.ipv4.ip_forward)" = 1 ] || { echo "ip_forward != 1" >&2; exit 1; }
+iptables -n -L DOCKER-USER >/dev/null || { echo "DOCKER-USER chain missing" >&2; exit 1; }
+ensure() { t=$1; shift; iptables -t "$t" -C "$@" 2>/dev/null || iptables -t "$t" -I "$@"; }
+for CIDR in $CIDRS; do
+  ensure nat POSTROUTING -s "$CIDR" -o "$IF" -j MASQUERADE
+  ensure filter DOCKER-USER -s "$CIDR" -o "$IF" -j ACCEPT
+  ensure filter DOCKER-USER -i "$IF" -d "$CIDR" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+done
 ```
 
-- 환경변수: `NAT_SOURCE_CIDRS` (필수, 공백 · 쉼표 구분 IPv4 CIDR, 접두사 8 이상), `NAT_OUT_IFACE` (선택, 비우면 기본 경로의 인터페이스, 없는 인터페이스면 기동 실패), `NAT_FORWARD_PARENT` (`DOCKER-USER` 기본 · `FORWARD`), `NAT_RECONCILE_SECONDS` (기본 30). 형식이 틀리면 (여러 줄 값 포함) 기동 실패한다.
-- `NAT_FORWARD_PARENT` 는 지정한 체인이 없으면 `FORWARD` 로 대체하지 않고 기동 실패한다. 이유: legacy 백엔드 호스트에서는 nft 쪽에 `DOCKER-USER` 가 없어, 몰래 `FORWARD` 에 붙이면 Docker 의 `FORWARD DROP` 에 버려지는데도 healthy 로 보인다.
-- 운영 조각은 `network_mode: host`, `cap_drop: ALL` + `NET_ADMIN` 만 (NET_RAW 불필요), read_only. `ip_forward` 가 1 이 아니면 기동 실패한다 (컨테이너가 쓰지 않는다. Docker 데몬이 켠다).
-- 복구: 대기 중 `NAT_RECONCILE_SECONDS` 마다 기대 규칙 전체를 `iptables -C` 로 대조해 빠진 게 있으면 다시 채운다. healthcheck 도 같은 대조다.
-- Terraform 쪽 전제 (이 조각이 하지 않는다): EC2 소스/대상 확인 해제, Private 라우팅 테이블의 `0.0.0.0/0` -> 이 인스턴스, 자동 복구 (ASG · 재시작).
-- 체인: `nat` 테이블 `NATINST-POST` (POSTROUTING 에서 점프), `filter` 테이블 `NATINST-FWD` (`NAT_FORWARD_PARENT` 에서 점프). 체인과 규칙은 `iptables-restore --noflush` 한 번으로 바뀌고 점프는 한 번만 들어간다.
-- Fail-Static: 컨테이너를 중지 · 재시작해도 규칙을 지우지 않는다 (이미 열린 연결과 Private 의 아웃바운드 유지). 이 동작은 로컬 smoke 로 검증하지 않았다 (restart 는 netns 가 유지돼 구분되지 않고, 호스트 netns 는 건드리지 않는다). 제거: `iptables -t nat -D POSTROUTING -j NATINST-POST; iptables -t nat -F NATINST-POST; iptables -t nat -X NATINST-POST`, 같은 방식으로 `iptables -D DOCKER-USER -j NATINST-FWD` (또는 `FORWARD`) 후 `-F` · `-X NATINST-FWD`.
-- 이미지의 iptables 는 호스트 AL2023 의 iptables 버전 (1.8.8, nft 백엔드) 과 같게 유지한다. 호스트를 올리면 이미지 (`nat/Dockerfile` 의 태그 · 패키지 버전) 도 같이 올린다. 빌드 중 `iptables -V` 가 `v1.8.8 (nf_tables)` 가 아니면 실패한다.
-- 로컬 검증: `scripts/smoke-nat.sh` — `nat/compose.local.yaml` 의 격리된 망 (client · nat · target, Docker 호스트처럼 `DOCKER-USER` · `FORWARD DROP` 을 흉내) 에서 MASQUERADE 경유 접속, target 이 보는 상대 IP, 재시작 멱등, 각 체인을 비웠을 때의 음성, 규칙 복구, env 거부를 검사한다. 호스트 iptables 는 건드리지 않는다.
+`/etc/systemd/system/nat-apply.service` 와 `nat-apply.timer`:
+
+```ini
+# nat-apply.service
+[Unit]
+After=docker.service network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nat-apply.sh
+# ENI 가 여럿이면: Environment=NAT_OUT_IFACE=ens6
+# ExecStop 없음 — 규칙을 지우는 단계가 없다 (Fail-Static). RemainAfterExit 는 쓰지 않는다: active 로 남으면 timer 의 재실행이 무시된다
+[Install]
+WantedBy=multi-user.target
+
+# nat-apply.timer
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=30s
+AccuracySec=1s
+[Install]
+WantedBy=timers.target
+```
+
+user_data (Docker 설치 · 기동 뒤에): `echo 'net.ipv4.ip_forward=1' > /etc/sysctl.d/90-nat.conf && sysctl --system`, 위 파일들을 쓴 뒤 `systemctl daemon-reload && systemctl enable --now nat-apply.service nat-apply.timer`.
 
 ## 로컬 실행 · 스모크
 
@@ -132,7 +176,7 @@ docker compose down -v                                # 정리
 
 ## ECR 배포 (CD)
 
-`.github/workflows/cd-ecr.yml` 이 `main` push (PR 머지) 와 수동 실행 (`workflow_dispatch`) 때 이미지 9종 (alertmanager · grafana · mongodb · nat · nginx · pgbouncer · postgres · prometheus · redis) 을 `./<이미지>` 컨텍스트로 빌드해 Amazon ECR 에 올린다. 이미지별 잡 (matrix, `fail-fast: false`) 이라 한 이미지의 실패가 다른 이미지를 가리지 않는다. 배포 실행은 이미지별 `concurrency` (`cd-ecr-<이미지>`) 로 직렬화된다. 서드파티 액션 없이 러너의 aws CLI 만 쓴다.
+`.github/workflows/cd-ecr.yml` 이 `main` push (PR 머지) 와 수동 실행 (`workflow_dispatch`) 때 이미지 8종 (alertmanager · grafana · mongodb · nginx · pgbouncer · postgres · prometheus · redis) 을 `./<이미지>` 컨텍스트로 빌드해 Amazon ECR 에 올린다. 이미지별 잡 (matrix, `fail-fast: false`) 이라 한 이미지의 실패가 다른 이미지를 가리지 않는다. 배포 실행은 이미지별 `concurrency` (`cd-ecr-<이미지>`) 로 직렬화된다. 서드파티 액션 없이 러너의 aws CLI 만 쓴다.
 
 - **secret 3개** (저장소 Settings › Secrets): `AWS_ACCESS_KEY_ID` · `AWS_SECRET_ACCESS_KEY` · `AWS_REGION`. 하나라도 비면 첫 단계에서 `::error::` 로 실패한다.
 - **리포 이름**: `dockersource/<이미지>`, 태그는 커밋 SHA 와 `latest` 둘 다. 이미지 URI 는 `<계정>.dkr.ecr.<리전>.amazonaws.com/dockersource/<이미지>:<태그>`. 워크플로는 리포를 만들지 않는다 (Terraform 이 미리 만든다).

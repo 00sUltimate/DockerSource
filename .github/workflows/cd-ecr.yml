@@ -26,7 +26,6 @@ jobs:
           - alertmanager
           - grafana
           - mongodb
-          - nat
           - nginx
           - pgbouncer
           - postgres
