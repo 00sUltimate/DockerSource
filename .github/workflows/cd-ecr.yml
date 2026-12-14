@@ -1,0 +1,86 @@
+name: CD ECR
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  push:
+    name: Push ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # 다른 브랜치의 수동 실행으로 리뷰 안 된 코드가 올라가지 않게 한다.
+    if: github.ref == 'refs/heads/main'
+    # job 수준이라 if 가 거짓인 run 은 그룹에 들어가 대기 중인 main run 을 취소하지 않는다.
+    concurrency:
+      group: cd-ecr-${{ matrix.image }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - alertmanager
+          - grafana
+          - mongodb
+          - nat
+          - nginx
+          - pgbouncer
+          - postgres
+          - prometheus
+          - redis
+    env:
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - name: Check secrets
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_REGION; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::secret ${name} is empty"
+              missing=1
+            fi
+          done
+          exit "$missing"
+      - uses: actions/checkout@v4
+      - name: Login to ECR
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+        run: |
+          set -euo pipefail
+          account=$(aws sts get-caller-identity --query Account --output text)
+          registry="${account}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          echo "REGISTRY=${registry}" >> "$GITHUB_ENV"
+          aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$registry"
+      - name: Build and push
+        run: |
+          set -euo pipefail
+          repo="${REGISTRY}/dockersource/${IMAGE}"
+          docker build -t "${repo}:${GITHUB_SHA}" -t "${repo}:latest" "./${IMAGE}"
+          docker push "${repo}:${GITHUB_SHA}"
+          # 재실행 · 옛 커밋 dispatch 가 latest 를 과거로 되돌리지 않게 main head 일 때만 갱신한다.
+          head=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ -z "$head" ]; then
+            echo "::error::could not resolve origin main head"
+            exit 1
+          fi
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::notice::${GITHUB_SHA} is not the main head, skipping latest"
+            exit 0
+          fi
+          docker push "${repo}:latest"
+      - name: Logout from ECR
+        if: always()
+        run: |
+          set -euo pipefail
+          [ -z "${REGISTRY:-}" ] || docker logout "$REGISTRY"
