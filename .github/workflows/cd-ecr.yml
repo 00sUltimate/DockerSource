@@ -64,7 +64,7 @@ jobs:
       - name: Build and push
         run: |
           set -euo pipefail
-          repo="${REGISTRY}/dockersource/${IMAGE}"
+          repo="${REGISTRY}/tripadvisor/${IMAGE}"
           docker build -t "${repo}:${GITHUB_SHA}" -t "${repo}:latest" "./${IMAGE}"
           docker push "${repo}:${GITHUB_SHA}"
           # 재실행 · 옛 커밋 dispatch 가 latest 를 과거로 되돌리지 않게 main head 일 때만 갱신한다.

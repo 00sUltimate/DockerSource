@@ -179,11 +179,19 @@ docker compose down -v                                # 정리
 `.github/workflows/cd-ecr.yml` 이 `main` push (PR 머지) 와 수동 실행 (`workflow_dispatch`) 때 이미지 8종 (alertmanager · grafana · mongodb · nginx · pgbouncer · postgres · prometheus · redis) 을 `./<이미지>` 컨텍스트로 빌드해 Amazon ECR 에 올린다. 이미지별 잡 (matrix, `fail-fast: false`) 이라 한 이미지의 실패가 다른 이미지를 가리지 않는다. 배포 실행은 이미지별 `concurrency` (`cd-ecr-<이미지>`) 로 직렬화된다. 서드파티 액션 없이 러너의 aws CLI 만 쓴다.
 
 - **secret 3개** (저장소 Settings › Secrets): `AWS_ACCESS_KEY_ID` · `AWS_SECRET_ACCESS_KEY` · `AWS_REGION`. 하나라도 비면 첫 단계에서 `::error::` 로 실패한다.
-- **리포 이름**: `dockersource/<이미지>`, 태그는 커밋 SHA 와 `latest` 둘 다. 이미지 URI 는 `<계정>.dkr.ecr.<리전>.amazonaws.com/dockersource/<이미지>:<태그>`. 워크플로는 리포를 만들지 않는다 (Terraform 이 미리 만든다).
+- **리포 이름**은 `tripadvisor/<이미지>`다. 아래 8개 프라이빗 ECR 리포를 배포 전에 `AWS_REGION` 리전에 준비한다. 이미지 URI는 `<계정>.dkr.ecr.<리전>.amazonaws.com/tripadvisor/<이미지>:<태그>`이며 커밋 SHA와 `latest`를 게시한다.
+  - `tripadvisor/alertmanager`
+  - `tripadvisor/grafana`
+  - `tripadvisor/mongodb`
+  - `tripadvisor/nginx`
+  - `tripadvisor/pgbouncer`
+  - `tripadvisor/postgres`
+  - `tripadvisor/prometheus`
+  - `tripadvisor/redis`
 - **리포 태그 불변성은 MUTABLE** 이어야 한다. `latest` 를 매번 덮어쓰기 때문이다.
 - **IAM 최소 권한** (`sts:GetCallerIdentity` 는 권한이 필요 없다):
   - `ecr:GetAuthorizationToken` — 리소스 `*`
-  - `ecr:BatchCheckLayerAvailability` · `ecr:InitiateLayerUpload` · `ecr:UploadLayerPart` · `ecr:CompleteLayerUpload` · `ecr:PutImage` · `ecr:BatchGetImage` — 리소스 `arn:aws:ecr:<region>:<account>:repository/dockersource/*`
+  - `ecr:BatchCheckLayerAvailability` · `ecr:InitiateLayerUpload` · `ecr:UploadLayerPart` · `ecr:CompleteLayerUpload` · `ecr:PutImage` · `ecr:BatchGetImage` — 위 8개 리포의 ARN 각각에 부여한다. ARN 형식은 `arn:aws:ecr:<region>:<account>:repository/tripadvisor/<이미지>`다.
 - **main 에서만 실행된다.** 다른 브랜치에서 수동 실행하면 잡을 건너뛴다.
 - **`latest` 는 push 시점에 main head 인 커밋일 때만 갱신된다.** 재실행이나 옛 커밋 실행이 `latest` 를 과거로 돌리지 않는다. 연속 push 하면 중간 pending run 은 취소되므로 중간 커밋의 SHA 태그는 생기지 않을 수 있다.
 - 어떤 커밋의 run 이 실패하거나 (`[skip ci]` 등으로) 생기지 않으면 `latest` 는 그 전 커밋에 머문다. 실패한 run 을 재실행하거나 다음 머지로 갱신된다.
