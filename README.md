@@ -183,13 +183,15 @@ docker compose down -v                                # 정리
 - **리포 태그 불변성은 MUTABLE** 이어야 한다. `latest` 를 매번 덮어쓰기 때문이다.
 - **IAM 최소 권한** (`sts:GetCallerIdentity` 는 권한이 필요 없다):
   - `ecr:GetAuthorizationToken` — 리소스 `*`
-  - `ecr:BatchCheckLayerAvailability` · `ecr:InitiateLayerUpload` · `ecr:UploadLayerPart` · `ecr:CompleteLayerUpload` · `ecr:PutImage` · `ecr:BatchGetImage` — 리소스 `arn:aws:ecr:<region>:<account>:repository/dockersource/*`
+  - `ecr:BatchCheckLayerAvailability` · `ecr:InitiateLayerUpload` · `ecr:UploadLayerPart` · `ecr:CompleteLayerUpload` · `ecr:PutImage` · `ecr:BatchGetImage` · `ecr:DescribeImages` — 리소스 `arn:aws:ecr:<region>:<account>:repository/dockersource/*`
 - **main 에서만 실행된다.** 다른 브랜치에서 수동 실행하면 잡을 건너뛴다.
 - **`latest` 는 push 시점에 main head 인 커밋일 때만 갱신된다.** 재실행이나 옛 커밋 실행이 `latest` 를 과거로 돌리지 않는다. 연속 push 하면 중간 pending run 은 취소되므로 중간 커밋의 SHA 태그는 생기지 않을 수 있다.
 - 어떤 커밋의 run 이 실패하거나 (`[skip ci]` 등으로) 생기지 않으면 `latest` 는 그 전 커밋에 머문다. 실패한 run 을 재실행하거나 다음 머지로 갱신된다.
 - 이미지는 러너 아키텍처 (linux/amd64) 로 빌드된다.
 - 레지스트리 주소의 계정 ID 가 공개 저장소의 Actions 로그에 보인다. AWS 는 계정 ID 를 비밀로 보지 않는다.
 - **이미지를 추가할 때** 워크플로의 matrix `image` 목록과 Terraform 의 ECR 리포를 같이 늘린다.
+
+8개 이미지가 모두 게시되면 `dockersource-terraform-release` 아티팩트에 `dockersource-release.auto.tfvars.json`이 생성된다. 이 파일을 AIOps 저장소의 `env/`에 반영하면 승인형 Terraform 워크플로에서 커밋 태그와 다이제스트를 대조한 뒤 배포할 수 있다. [AIOps 배포 절차](https://github.com/00sUltimate/AIOps/blob/main/docs/deployment.md#dockersource-릴리스)
 
 ## 비밀값
 

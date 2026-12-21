@@ -78,8 +78,51 @@ jobs:
             exit 0
           fi
           docker push "${repo}:latest"
+      - name: Record published digest
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.AWS_REGION }}
+        run: |
+          set -euo pipefail
+          digest=$(aws ecr describe-images --repository-name "dockersource/${IMAGE}" \
+            --image-ids "imageTag=${GITHUB_SHA}" --query 'imageDetails[0].imageDigest' --output text)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          jq -n --arg image "$IMAGE" --arg digest "$digest" '{($image): $digest}' > "${IMAGE}.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dockersource-digest-${{ matrix.image }}
+          path: ${{ matrix.image }}.json
+          if-no-files-found: error
+          overwrite: true
       - name: Logout from ECR
         if: always()
         run: |
           set -euo pipefail
           [ -z "${REGISTRY:-}" ] || docker logout "$REGISTRY"
+
+  release:
+    name: Assemble Terraform release manifest
+    needs: push
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dockersource-digest-*
+          path: digests
+          merge-multiple: true
+      - name: Write release manifest
+        run: |
+          set -euo pipefail
+          jq -es --arg tag "$GITHUB_SHA" '
+            add
+            | select(keys == ["alertmanager", "grafana", "mongodb", "nginx", "pgbouncer", "postgres", "prometheus", "redis"])
+            | {dockersource_release: {tag: $tag, digests: .}}
+          ' digests/*.json > dockersource-release.auto.tfvars.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dockersource-terraform-release
+          path: dockersource-release.auto.tfvars.json
+          if-no-files-found: error
+          overwrite: true
