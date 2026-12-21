@@ -5,10 +5,38 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
-      base_sha:
-        description: Compare main against this ancestor commit (default is the first parent)
-        required: false
-        type: string
+      alertmanager:
+        description: Publish Alertmanager
+        type: boolean
+        default: false
+      grafana:
+        description: Publish Grafana
+        type: boolean
+        default: false
+      mongodb:
+        description: Publish MongoDB
+        type: boolean
+        default: false
+      nginx:
+        description: Publish Nginx
+        type: boolean
+        default: false
+      pgbouncer:
+        description: Publish PgBouncer
+        type: boolean
+        default: false
+      postgres:
+        description: Publish PostgreSQL
+        type: boolean
+        default: false
+      prometheus:
+        description: Publish Prometheus
+        type: boolean
+        default: false
+      redis:
+        description: Publish Redis
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,33 +52,41 @@ jobs:
         with:
           fetch-depth: 0
       - id: select
-        name: Select changed image directories
+        name: Select images to publish
         env:
-          BASE_SHA: ${{ github.event.before || inputs.base_sha }}
+          BASE_SHA: ${{ github.event.before }}
+          SELECT_ALERTMANAGER: ${{ inputs.alertmanager }}
+          SELECT_GRAFANA: ${{ inputs.grafana }}
+          SELECT_MONGODB: ${{ inputs.mongodb }}
+          SELECT_NGINX: ${{ inputs.nginx }}
+          SELECT_PGBOUNCER: ${{ inputs.pgbouncer }}
+          SELECT_POSTGRES: ${{ inputs.postgres }}
+          SELECT_PROMETHEUS: ${{ inputs.prometheus }}
+          SELECT_REDIS: ${{ inputs.redis }}
         run: |
           set -euo pipefail
-          base="$BASE_SHA"
-          if [[ -z "$base" ]]; then
-            if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
-              echo "::error::Missing previous SHA for the main push"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            base="$BASE_SHA"
+            if [[ ! "$base" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+              echo "::error::Missing or invalid previous SHA for the main push"
               exit 1
             fi
-            base=$(git rev-parse --verify "$GITHUB_SHA^1")
-          elif [[ ! "$base" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
-            echo "::error::Use a full Git commit SHA as the comparison base"
-            exit 1
-          fi
-          if [[ "$GITHUB_EVENT_NAME" == push && "$base" =~ ^0+$ ]]; then
-            base=$(git mktree </dev/null)
-          else
-            git cat-file -e "$base^{commit}"
-            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-              git merge-base --is-ancestor "$base" "$GITHUB_SHA"
+            if [[ "$base" =~ ^0+$ ]]; then
+              base=$(git mktree </dev/null)
+            else
+              git cat-file -e "$base^{commit}"
             fi
           fi
           selected=()
           for image in alertmanager grafana mongodb nginx pgbouncer postgres prometheus redis; do
-            if git diff --quiet "$base" "$GITHUB_SHA" -- "$image/"; then
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              option="SELECT_${image^^}"
+              [[ "${!option}" == true ]] || continue
+              if [[ ! -f "$image/Dockerfile" ]]; then
+                echo "::error::Cannot publish ${image}: ${image}/Dockerfile is missing"
+                exit 1
+              fi
+            elif git diff --quiet "$base" "$GITHUB_SHA" -- "$image/"; then
               continue
             else
               diff_status=$?
@@ -66,6 +102,8 @@ jobs:
           if (( ${#selected[@]} > 0 )); then
             printf -v entries '"%s",' "${selected[@]}"
             matrix="[${entries%,}]"
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo "::notice::No images selected. Select at least one image in Run workflow to publish."
           fi
           printf 'images=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
 
@@ -74,7 +112,7 @@ jobs:
     needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # main의 변경 감지에서 선택한 이미지가 있을 때만 게시한다.
+    # main에서 자동 감지하거나 수동 선택한 이미지가 있을 때만 게시한다.
     if: needs.changes.outputs.images != '[]'
     # job 수준이라 if 가 거짓인 run 은 그룹에 들어가 대기 중인 main run 을 취소하지 않는다.
     concurrency:

@@ -192,7 +192,7 @@ docker compose down -v                                # 정리
 - **IAM 최소 권한** (`sts:GetCallerIdentity` 는 권한이 필요 없다):
   - `ecr:GetAuthorizationToken` — 리소스 `*`
   - `ecr:BatchCheckLayerAvailability` · `ecr:InitiateLayerUpload` · `ecr:UploadLayerPart` · `ecr:CompleteLayerUpload` · `ecr:PutImage` · `ecr:BatchGetImage` — 위 8개 리포의 ARN 각각에 부여한다. ARN 형식은 `arn:aws:ecr:<region>:<account>:repository/tripadvisor/<이미지>`다.
-- **main에서만 실행한다.** 수동 실행은 기본적으로 현재 main과 그 첫 번째 부모를 비교한다. 필요하면 `base_sha`에 main 조상 커밋의 전체 SHA를 지정한다. 최초 준비 시에는 이미지 디렉터리가 추가되기 전 커밋과 비교해 8개 저장소를 채운다. 실패한 푸시의 게시 잡은 GitHub Actions에서 다시 실행할 수 있다.
+- **main에서만 실행한다.** 수동 실행은 **Actions → CD ECR → Run workflow**에서 `main`을 선택하고 게시할 이미지의 체크박스를 켠다. 선택한 이미지는 변경 여부와 관계없이 현재 `main`에서 빌드한다. 모든 체크박스의 기본값은 꺼짐이며 선택 없이 실행하면 안내만 표시한다. 최초 게시에는 8개를 모두 선택할 수 있다. 실패한 푸시의 게시 잡은 GitHub Actions에서 다시 실행할 수 있다.
 - **`latest`는 게시한 이미지 디렉터리가 현재 main의 같은 디렉터리와 일치할 때 갱신한다.** 다른 디렉터리만 바뀐 후속 푸시는 갱신을 막지 않는다. 연속 푸시로 중간 대기 실행이 취소되면 일부 SHA 태그는 생기지 않을 수 있다.
 - 어떤 커밋의 run 이 실패하거나 (`[skip ci]` 등으로) 생기지 않으면 `latest` 는 그 전 커밋에 머문다. 실패한 run 을 재실행하거나 다음 머지로 갱신된다.
 - 이미지는 러너 아키텍처 (linux/amd64) 로 빌드된다.
