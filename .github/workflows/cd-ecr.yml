@@ -4,17 +4,78 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      base_sha:
+        description: Compare main against this ancestor commit (default is the first parent)
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.select.outputs.images }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: select
+        name: Select changed image directories
+        env:
+          BASE_SHA: ${{ github.event.before || inputs.base_sha }}
+        run: |
+          set -euo pipefail
+          base="$BASE_SHA"
+          if [[ -z "$base" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+              echo "::error::Missing previous SHA for the main push"
+              exit 1
+            fi
+            base=$(git rev-parse --verify "$GITHUB_SHA^1")
+          elif [[ ! "$base" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+            echo "::error::Use a full Git commit SHA as the comparison base"
+            exit 1
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == push && "$base" =~ ^0+$ ]]; then
+            base=$(git mktree </dev/null)
+          else
+            git cat-file -e "$base^{commit}"
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              git merge-base --is-ancestor "$base" "$GITHUB_SHA"
+            fi
+          fi
+          selected=()
+          for image in alertmanager grafana mongodb nginx pgbouncer postgres prometheus redis; do
+            if git diff --quiet "$base" "$GITHUB_SHA" -- "$image/"; then
+              continue
+            else
+              diff_status=$?
+              if [[ "$diff_status" != 1 ]]; then
+                exit "$diff_status"
+              fi
+            fi
+            if [[ -f "$image/Dockerfile" ]]; then
+              selected+=("$image")
+            fi
+          done
+          matrix='[]'
+          if (( ${#selected[@]} > 0 )); then
+            printf -v entries '"%s",' "${selected[@]}"
+            matrix="[${entries%,}]"
+          fi
+          printf 'images=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+
   push:
     name: Push ${{ matrix.image }}
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # 다른 브랜치의 수동 실행으로 리뷰 안 된 코드가 올라가지 않게 한다.
-    if: github.ref == 'refs/heads/main'
+    # main의 변경 감지에서 선택한 이미지가 있을 때만 게시한다.
+    if: needs.changes.outputs.images != '[]'
     # job 수준이라 if 가 거짓인 run 은 그룹에 들어가 대기 중인 main run 을 취소하지 않는다.
     concurrency:
       group: cd-ecr-${{ matrix.image }}
@@ -22,15 +83,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image:
-          - alertmanager
-          - grafana
-          - mongodb
-          - nginx
-          - pgbouncer
-          - postgres
-          - prometheus
-          - redis
+        image: ${{ fromJSON(needs.changes.outputs.images) }}
     env:
       IMAGE: ${{ matrix.image }}
     steps:
@@ -64,17 +117,15 @@ jobs:
       - name: Build and push
         run: |
           set -euo pipefail
-          repo="${REGISTRY}/dockersource/${IMAGE}"
+          repo="${REGISTRY}/tripadvisor/${IMAGE}"
           docker build -t "${repo}:${GITHUB_SHA}" -t "${repo}:latest" "./${IMAGE}"
           docker push "${repo}:${GITHUB_SHA}"
-          # 재실행 · 옛 커밋 dispatch 가 latest 를 과거로 되돌리지 않게 main head 일 때만 갱신한다.
-          head=$(git ls-remote origin refs/heads/main | cut -f1)
-          if [ -z "$head" ]; then
-            echo "::error::could not resolve origin main head"
-            exit 1
-          fi
-          if [ "$head" != "$GITHUB_SHA" ]; then
-            echo "::notice::${GITHUB_SHA} is not the main head, skipping latest"
+          # 다른 디렉터리만 바뀐 후속 푸시는 이 이미지의 latest 갱신을 막지 않는다.
+          git fetch --no-tags --depth=1 origin refs/heads/main
+          built_tree=$(git rev-parse --verify "$GITHUB_SHA:$IMAGE")
+          if ! main_tree=$(git rev-parse --verify "FETCH_HEAD:$IMAGE" 2>/dev/null) ||
+             [[ "$built_tree" != "$main_tree" ]]; then
+            echo "::notice::${IMAGE} on main no longer matches ${GITHUB_SHA}, skipping latest"
             exit 0
           fi
           docker push "${repo}:latest"
