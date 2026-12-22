@@ -76,8 +76,11 @@ groups:
         labels: {severity: warning, notify_only: "true"}
 
       # 대상 파일이 비었거나 없으면 up 시리즈 자체가 없어 TargetDown 도 나가지 않는다 (조용한 실패). job 별로 시리즈 부재를 잡는다.
-      # WAS job 은 Cloud Map 이 없는 로컬에서 빠지고 (WAS_SD_NAME 비움) 부재가 정상이라 넣지 않는다.
-      # node 는 역할별 대상이 섞여 있어 job 단위로만 본다.
+      # node 는 역할별 대상이 섞여 있어 job 단위로만 본다. WAS 가 없는 로컬 compose 에서는 was 가 발화하는 것이 정상이다.
+      - alert: TargetsAbsent
+        expr: absent(up{job="was"})
+        for: 5m
+        labels: {target: "ecs:was-api", severity: warning, notify_only: "true"}
       - alert: TargetsAbsent
         expr: absent(up{job="node"})
         for: 5m

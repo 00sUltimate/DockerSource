@@ -124,6 +124,11 @@ prom_targets_up() {
   bad=$(printf '%s\n' "$health" | grep -vc '"up"' || true)
   if [ "$n" -ge 7 ] && [ "$bad" -eq 0 ]; then echo 1; else echo "up=$n other=$bad"; fi
 }
+# 로컬에는 WAS 대상이 없어 targets 검사에 안 잡히므로 렌더된 설정에서 was job 을 확인한다.
+prom_was_job() {
+  job=$(prom_api status/config | sed 's/\\n/\n/g' | awk '/^- job_name:/ { on = ($3 == "was") } on')
+  if printf '%s\n' "$job" | grep -qx '  metrics_path: /actuator/prometheus' && printf '%s\n' "$job" | grep -q ' /etc/prometheus/targets/was\.yml$'; then echo 1; else echo 0; fi
+}
 prom_rules_loaded() {
   rules=$(prom_api rules)
   n=$(printf '%s' "$rules" | grep -o '"type":"alerting"' | wc -l)
@@ -138,6 +143,7 @@ grafana_ds_health() {
     | grep -q '"status":"OK"' && echo 1 || echo 0
 }
 retry_check "prometheus file_sd targets all up" 1 prom_targets_up
+retry_check "prometheus was job reads was.yml at /actuator/prometheus" 1 prom_was_job
 retry_check "prometheus candidates rules loaded" 1 prom_rules_loaded
 retry_check "prometheus sees alertmanager" 1 prom_has_alertmanager
 retry_check "grafana prometheus datasource health OK" 1 grafana_ds_health

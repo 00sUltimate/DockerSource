@@ -5,8 +5,8 @@
 # Prometheus 자체는 인증이 없다: 9090 은 보안 그룹으로 AIOps Agent EC2 (와 필요 시 Bastion) 에서만 허용한다.
 # Agent 웹훅 포트는 모니터링 EC2 에서 온 요청만 허용한다 (보안 그룹).
 # 필요한 환경변수 (값은 이 파일 · 이미지에 없고, 없으면 config 단계에서 실패한다): GF_SECURITY_ADMIN_PASSWORD, AIOPS_WEBHOOK_URL, AIOPS_WEBHOOK_TOKEN
-# 선택: PROMETHEUS_BIND_ADDR, WAS_SD_NAME (Cloud Map 이름, 비우면 WAS job 없음), WAS_SD_PORT, PROMETHEUS_RETENTION_TIME, PROMETHEUS_RETENTION_SIZE
-# 대상 파일: MONITORING_TARGETS_DIR (기본 /etc/monitoring/targets) 의 node · postgres · pgbouncer · redis · mongodb · nginx .yml (README).
+# 선택: PROMETHEUS_BIND_ADDR, PROMETHEUS_RETENTION_TIME, PROMETHEUS_RETENTION_SIZE
+# 대상 파일: MONITORING_TARGETS_DIR (기본 /etc/monitoring/targets) 의 was · node · postgres · pgbouncer · redis · mongodb · nginx .yml (README).
 x-hardening: &hardening
   restart: unless-stopped
   read_only: true
@@ -18,8 +18,6 @@ services:
     <<: *hardening
     build: ../prometheus
     environment:
-      - WAS_SD_NAME
-      - WAS_SD_PORT
       - PROMETHEUS_RETENTION_TIME
       - PROMETHEUS_RETENTION_SIZE
     ports:
