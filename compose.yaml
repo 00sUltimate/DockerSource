@@ -107,6 +107,28 @@ services:
       timeout: 5s
       retries: 20
 
+  # 2번째 멤버 (평시에는 없는 2번째 노드를 흉내). mongo-init 이 끝나면 투표권 없는 멤버로 스스로 합류하고, 내려갈 때 빠진다.
+  mongo-replica:
+    build: ./mongodb
+    environment:
+      MONGO_REPLSET: ${MONGO_REPLSET:?}
+      MONGO_PRIMARY_ADDR: mongo:27017
+      MONGO_MEMBER_ADDR: mongo-replica:27017
+    volumes:
+      - mongo-replica-data:/data/db
+    secrets:
+      - mongo-keyfile
+    # 이탈 (최대 10초) 뒤에 mongod 가 종료 대기 (기본 15초) 를 거치므로 기본 10초로는 모자란다.
+    stop_grace_period: 40s
+    healthcheck:
+      test: ["CMD-SHELL", "[ \"$$(mongosh --quiet --eval 'db.adminCommand({ping: 1}).ok')\" = 1 ]"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    depends_on:
+      mongo:
+        condition: service_healthy
+
   # 한 번 돌고 끝나는 replica set 초기화. 이미 초기화돼 있으면 아무것도 하지 않는다.
   # `up --wait` 중에 끝나면 compose 가 실패로 보므로 프로필로 빼고 `docker compose run --rm mongo-init` 으로 따로 실행한다.
   mongo-init:
@@ -118,6 +140,9 @@ services:
       MONGO_RS_MEMBERS: ${MONGO_RS_MEMBERS:?}
       MONGO_MONITOR_USER: ${MONGO_MONITOR_USER:?}
       MONGO_MONITOR_PASSWORD: ${MONGO_MONITOR_PASSWORD:?}
+      MONGO_CORE_USER: ${MONGO_CORE_USER:-}
+      MONGO_CORE_PASSWORD: ${MONGO_CORE_PASSWORD:-}
+      MONGO_CORE_DB: ${MONGO_CORE_DB:-}
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:?}
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:?}
     depends_on:
@@ -321,6 +346,7 @@ volumes:
   pg-primary:
   pg-replica:
   mongo-data:
+  mongo-replica-data:
   prometheus-data:
   alertmanager-data:
   grafana-data:

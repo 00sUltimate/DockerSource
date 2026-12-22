@@ -94,6 +94,24 @@ check "postgres monitor role: not superuser, pg_monitor member" "f|t" pg_monitor
 mongo_monitor_roles() { mongo_eval "db.getSiblingDB('admin').getUser(process.env.MONGO_MONITOR_USER).roles.map(r => r.role + '@' + r.db).sort().join(',')"; }
 check "mongo monitor roles" "clusterMonitor@admin,read@local" mongo_monitor_roles
 
+# 코어 계정은 자기 DB 에만 쓴다 (13 = Unauthorized).
+: "${MONGO_CORE_USER:?}" "${MONGO_CORE_PASSWORD:?}" "${MONGO_CORE_DB:?}"
+mongo_core_scope() { dc exec -T -e MONGO_CORE_USER -e MONGO_CORE_PASSWORD -e MONGO_CORE_DB mongo mongosh --quiet --eval '
+  const core = db.getSiblingDB(process.env.MONGO_CORE_DB);
+  core.auth(process.env.MONGO_CORE_USER, process.env.MONGO_CORE_PASSWORD);
+  const write = d => { try { return d.smoke.updateOne({_id: 1}, {$set: {ok: 1}}, {upsert: true}).acknowledged; } catch (e) { return e.code; } };
+  [core, db.getSiblingDB("smoke_other"), db.getSiblingDB("admin")].map(write).join()'; }
+check "mongo core user writes only its own db" "true,13,13" mongo_core_scope
+
+# 2번째 멤버: 투표권 없이 합류하고, 정상 종료하면 목록에서 빠지고, 다시 뜨면 다시 합류한다.
+mongo_member() { mongo_eval 'const m = rs.conf().members.find(m => m.host === "mongo-replica:27017");
+  m ? [m.votes, m.priority, rs.status().members.find(s => s.name === m.host).stateStr].join() : "absent"'; }
+retry_check "mongo replica joined as non-voting secondary" "0,0,SECONDARY" mongo_member
+dc stop mongo-replica >/dev/null 2>&1
+check "mongo replica left on stop" absent mongo_member
+dc start mongo-replica >/dev/null 2>&1
+retry_check "mongo replica rejoined after restart" "0,0,SECONDARY" mongo_member
+
 # 모니터링. Prometheus · Alertmanager 는 nginx 컨테이너 (busybox wget) 에서 이름으로 읽는다.
 # 대상은 prometheus/targets/local 의 7개다. 첫 scrape 가 끝나기 전에는 health 가 비어 있어 retry_check 로 기다린다.
 prom_api() { dc exec -T nginx wget -qO- "http://prometheus:9090/api/v1/$1"; }
