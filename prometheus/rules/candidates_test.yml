@@ -271,8 +271,31 @@ tests:
       - eval_time: 6m
         alertname: TargetsAbsent
         exp_alerts:
+          - exp_labels: {job: was, target: "ecs:was-api", severity: warning, notify_only: "true"}
           - exp_labels: {job: node, target: "node:all", severity: warning, notify_only: "true"}
           - exp_labels: {job: postgres, target: "postgres:main", severity: warning, notify_only: "true"}
           - exp_labels: {job: pgbouncer, target: "pgbouncer:main", severity: warning, notify_only: "true"}
           - exp_labels: {job: mongodb, target: "mongodb:main", severity: warning, notify_only: "true"}
           - exp_labels: {job: nginx, target: "nginx:db-proxy", severity: warning, notify_only: "true"}
+
+  - name: TargetsAbsent stays quiet when every job has a target
+    interval: 15s
+    input_series:
+      - series: 'up{job="was", instance="x:0"}'
+        values: "1+0x40"
+      - series: 'up{job="node", instance="x:1"}'
+        values: "1+0x40"
+      - series: 'up{job="postgres", instance="x:2"}'
+        values: "1+0x40"
+      - series: 'up{job="pgbouncer", instance="x:3"}'
+        values: "1+0x40"
+      - series: 'up{job="redis", instance="x:4"}'
+        values: "1+0x40"
+      - series: 'up{job="mongodb", instance="x:5"}'
+        values: "1+0x40"
+      - series: 'up{job="nginx", instance="x:6"}'
+        values: "1+0x40"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: TargetsAbsent
+        exp_alerts: []

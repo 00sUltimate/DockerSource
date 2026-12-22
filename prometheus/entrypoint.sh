@@ -15,24 +15,6 @@ am_host="${am_addr%:*}"; am_port="${am_addr##*:}"
 conf=/run/prometheus/prometheus.yml
 sed "s|__ALERTMANAGER_ADDR__|$am_addr|" /etc/prometheus/prometheus.yml.tmpl > "$conf"
 
-# 비면 WAS job 을 넣지 않는다 (Cloud Map 이 없는 로컬).
-if [ -n "${WAS_SD_NAME:-}" ]; then
-  was_port="${WAS_SD_PORT:-8081}"
-  valid_host "$WAS_SD_NAME" || die "WAS_SD_NAME must match [A-Za-z0-9.-]+"
-  valid_port "$was_port" || die "WAS_SD_PORT must be numeric"
-  cat >> "$conf" <<CONF
-  - job_name: was
-    metrics_path: /actuator/prometheus
-    dns_sd_configs:
-      - names: ["$WAS_SD_NAME"]
-        type: A
-        port: $was_port
-    relabel_configs:
-      - target_label: target
-        replacement: "ecs:was-api"
-CONF
-fi
-
 promtool check config "$conf"
 
 exec prometheus \

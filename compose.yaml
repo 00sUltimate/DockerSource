@@ -274,15 +274,13 @@ services:
       nginx:
         condition: service_healthy
 
-  # 모니터링. 운영 실행 정의는 monitoring/compose.yaml 이다 (README). 로컬은 Cloud Map 이 없어 WAS_SD_NAME 을 비워 WAS job 이 빠진다.
+  # 모니터링. 운영 실행 정의는 monitoring/compose.yaml 이다 (README). 로컬에는 WAS 가 없어 targets/local 에 was.yml 이 없다.
   # AIOPS_WEBHOOK_URL 은 로컬에 수신 서버가 없어도 된다 (알림이 발화할 때만 전송을 시도한다).
   prometheus:
     <<: *hardening
     build: ./prometheus
     environment:
       ALERTMANAGER_ADDR: ${ALERTMANAGER_ADDR:-alertmanager:9093}
-      WAS_SD_NAME: ${WAS_SD_NAME:-}
-      WAS_SD_PORT: ${WAS_SD_PORT:-8081}
     ports:
       - "127.0.0.1:${HOST_PROMETHEUS_PORT:-9090}:9090"
     volumes:
