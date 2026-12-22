@@ -18,14 +18,23 @@ fi
 
 # REDIS_PRIMARY_HOST 를 주면 그 primary 의 복제본으로 기동한다 (읽기 전용, 같은 비밀번호로 인증). 자동 승격은 하지 않는다.
 replica_lines=
+if [ -n "${REDIS_PRIMARY_PORT:-}" ] && [ -z "${REDIS_PRIMARY_HOST:-}" ]; then
+  echo "REDIS_PRIMARY_PORT requires REDIS_PRIMARY_HOST" >&2; exit 1
+fi
 if [ -n "${REDIS_PRIMARY_HOST:-}" ]; then
+  # 호스트명 (영숫자로 시작 · 끝, 가운데 . - _ 허용, 연속 점 불가) 또는 IPv4 만 받는다. IPv6 는 받지 않는다.
   case "$REDIS_PRIMARY_HOST" in
-    *[!A-Za-z0-9._-]*) echo "REDIS_PRIMARY_HOST must be a hostname or IP address" >&2; exit 1 ;;
+    *[!A-Za-z0-9._-]*|[!A-Za-z0-9]*|*[!A-Za-z0-9]|*..*)
+      echo "REDIS_PRIMARY_HOST must be a hostname or IPv4 address (IPv6 is not supported)" >&2; exit 1 ;;
   esac
-  case "${REDIS_PRIMARY_PORT:-6379}" in
-    ''|*[!0-9]*) echo "REDIS_PRIMARY_PORT must be a number" >&2; exit 1 ;;
+  primary_port="${REDIS_PRIMARY_PORT:-6379}"
+  case "$primary_port" in
+    ''|*[!0-9]*|0*) echo "REDIS_PRIMARY_PORT must be a number between 1 and 65535" >&2; exit 1 ;;
   esac
-  replica_lines="replicaof $REDIS_PRIMARY_HOST ${REDIS_PRIMARY_PORT:-6379}"
+  [ "${#primary_port}" -le 5 ] && [ "$primary_port" -le 65535 ] || { echo "REDIS_PRIMARY_PORT must be a number between 1 and 65535" >&2; exit 1; }
+  # swapdb: 받은 RDB 를 디스크에 남기지 않는다. 남기면 재시작 때 save "" 여도 읽어 옛 스냅숏으로 응답한다.
+  replica_lines="replicaof $REDIS_PRIMARY_HOST $primary_port
+repl-diskless-load swapdb"
   [ -z "${REDIS_PASSWORD:-}" ] || replica_lines="$replica_lines
 masterauth \"$REDIS_PASSWORD\""
 fi

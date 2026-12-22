@@ -44,8 +44,13 @@ retry_check() { # 준비될 때까지 기다리는 항목: 이름, 기대값, �
   done
   echo "ok   $name"
 }
+redis_link() { dc exec -T -e REDISCLI_AUTH redis-replica redis-cli --no-auth-warning info replication | tr -d '\r' | sed -n 's/^master_link_status://p'; }
+# primary 에 쓴 키가 복제본에서 읽히는지 (Nginx 경유로 primary 에 쓴다).
+redis_propagated() { redis_via_nginx SET smoke:repl ok >/dev/null && dc exec -T -e REDISCLI_AUTH redis-replica redis-cli --no-auth-warning GET smoke:repl; }
 mongo_ok() { mongo_eval 'rs.status().ok'; }
 retry_check "primary has 1 streaming replica" 1 repl_count
+retry_check "redis replica link up" up redis_link
+retry_check "redis key replicated to replica" ok redis_propagated
 retry_check "mongo rs.status().ok == 1" 1 mongo_ok
 
 # exporter 는 이미지에 셸이 없고 호스트 포트도 열지 않으므로 nginx 컨테이너 (busybox wget) 에서 이름으로 읽는다.
