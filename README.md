@@ -25,8 +25,10 @@ Endless Trip 데이터 계층 (PostgreSQL · PgBouncer · Redis · MongoDB · Ng
 - MongoDB: `mongodb/rs-init.sh` 가 `MONGO_RS_MEMBERS` (쉼표 구분 `host:port`) 로 `rs.initiate` 를 한 번만 실행한다. 이미 초기화됐으면 계정만 맞춘다.
   - 코어 계정: `MONGO_CORE_USER` · `MONGO_CORE_PASSWORD` · `MONGO_CORE_DB` 를 모두 주면 (일부만 주면 실패) `MONGO_CORE_DB` 의 `readWrite` 만 가진 계정을 그 DB 에 만든다. 기존 볼륨에서도 `rs-init.sh` 를 다시 돌리면 생기고, 비밀번호도 같은 방법으로 바꾼다. 접속: `mongodb://<USER>:<PASSWORD>@<host>:27017/<DB>` (`authSource` 불필요, 비밀번호는 percent-encoding).
   - 2번째 멤버: `MONGO_PRIMARY_ADDR` (primary 주소) 와 `MONGO_MEMBER_ADDR` (primary 가 이 멤버에 닿는 주소) 를 함께 주면 `votes: 0` · `priority: 0` 멤버로 스스로 합류하고, SIGTERM 을 받으면 멤버 목록에서 빠진 뒤 내려간다. 자동 승격 · arbiter 없음. primary 가 없거나 초기화 전이면 될 때까지 재시도한다.
-  - 멤버 목록 변경은 keyFile 의 내부 계정 (`__system`) 으로 한다. 2번째 호스트에 필요한 비밀은 keyFile 뿐이다.
-  - 이탈 (최대 10초) 과 `mongod` 의 종료 대기 (기본 15초) 가 이어지므로 종료 유예를 40초로 준다 (`docker run --stop-timeout 40`). 비정상 종료하거나 primary 에 닿지 못하면 목록에 남지만 투표권이 없어 primary 의 쓰기 · 선출에 영향이 없고, 같은 `MONGO_MEMBER_ADDR` 로 다시 뜨면 이어서 쓴다. 다른 주소로 바꿨으면 primary 에서 `rs.remove("<옛 주소>")` 로 지운다.
+  - 멤버 목록 변경은 keyFile 의 내부 계정 (`__system`) 으로 한다. 2번째 호스트에 필요한 비밀은 keyFile 뿐이다. 단일 키 keyFile 만 지원한다 (키가 여러 개인 YAML 목록이면 합류 · 이탈이 안 된다).
+  - 이탈 (최대 10초) 과 `mongod` 의 종료 대기 (기본 15초) 가 이어지므로 종료 유예를 40초로 준다 (`docker run --stop-timeout 40`). 비정상 종료하거나 primary 에 닿지 못하면 목록에 남지만 투표권이 없어 primary 의 쓰기 · 선출에는 영향이 없다 (첫 멤버의 종료 시간은 늘어난다. 아래). 같은 `MONGO_MEMBER_ADDR` 로 다시 뜨면 이어서 쓴다. 다른 주소로 바꿨으면 primary 에서 `rs.remove("<옛 주소>")` 로 지운다.
+  - 멤버 목록에 2번째 멤버가 있으면 (죽어서 남아 있어도) 첫 멤버도 종료에 약 18초가 걸려 `--stop-timeout 40` 이 필요하다. 기본 10초면 SIGKILL 된다.
+  - 합류한 뒤 primary 가 이 멤버를 정상으로 보는지 60초까지 확인해 로그에 `joined: <상태>` 또는 `warning: not reachable from the primary` 를 남긴다. 경고가 나와도 컨테이너는 내려가지 않는다. 경고면 `MONGO_MEMBER_ADDR` · `MONGO_REPLSET` 과, 첫 멤버의 `MONGO_RS_MEMBERS` 주소가 이 호스트에서 닿는지 (`STARTUP` 에 머묾) 를 확인한다.
 
 ## Exporter
 
@@ -160,7 +162,7 @@ scripts/smoke.sh                                      # 실패하면 0 이 아�
 docker compose down -v                                # 정리
 ```
 
-스모크는 Nginx 경유 PgBouncer · PG 직결 `SELECT 1`, Redis `PING` · `maxmemory-policy`, primary 의 streaming replica 1개, Mongo `rs.status().ok` 와 모든 exporter 의 `*_up 1`, exporter 계정 권한 (PG `rolsuper` = false · `pg_monitor` 멤버, Mongo 역할 = `clusterMonitor@admin` + `read@local`), Mongo 코어 계정의 쓰기 범위 (자기 DB 만), Mongo 2번째 멤버의 비투표 합류 · 정지 때 이탈 · 재합류, 모니터링 (Prometheus file_sd 대상 7개 전부 `up`, `candidates` 규칙 그룹 로드, Alertmanager 연결, Grafana 데이터소스 헬스) 을 검사한다. 로컬 웹훅 수신 서버는 두지 않아 Alertmanager → Agent 전달은 검사하지 않는다. Grafana 첫 기동은 수 분 걸린다.
+스모크는 Nginx 경유 PgBouncer · PG 직결 `SELECT 1`, Redis `PING` · `maxmemory-policy`, primary 의 streaming replica 1개, Mongo `rs.status().ok` 와 모든 exporter 의 `*_up 1`, exporter 계정 권한 (PG `rolsuper` = false · `pg_monitor` 멤버, Mongo 역할 = `clusterMonitor@admin` + `read@local`), Mongo 코어 계정의 역할 (`readWrite@<DB>`) 과 쓰기 범위 (자기 DB 만), Mongo 2번째 멤버의 비투표 합류 · 정지 때 이탈 · 재합류, 모니터링 (Prometheus file_sd 대상 7개 전부 `up`, `candidates` 규칙 그룹 로드, Alertmanager 연결, Grafana 데이터소스 헬스) 을 검사한다. 로컬 웹훅 수신 서버는 두지 않아 Alertmanager → Agent 전달은 검사하지 않는다. Grafana 첫 기동은 수 분 걸린다.
 
 호스트 포트 (`127.0.0.1`): Prometheus 9090 · Alertmanager 9093 · Grafana 3000 (`HOST_*_PORT` 로 바꾼다).
 

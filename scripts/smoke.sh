@@ -24,7 +24,7 @@ psql_via_nginx() { dc exec -T -e PGPASSWORD postgres-primary \
   psql -h nginx -p "$1" -U "$APP_DB_USER" -d "$POSTGRES_DB" -Atc 'SELECT 1'; }
 redis_via_nginx() { dc exec -T -e REDISCLI_AUTH redis redis-cli --no-auth-warning -h nginx "$@"; }
 # 컨테이너에 이미 있는 환경변수로 eval 안에서 인증한다.
-mongo_eval() { dc exec -T -e MONGO_MONITOR_USER mongo mongosh --quiet --eval \
+mongo_eval() { dc exec -T -e MONGO_MONITOR_USER -e MONGO_CORE_USER -e MONGO_CORE_DB mongo mongosh --quiet --eval \
   "db.getSiblingDB('admin').auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD); $1"; }
 repl_count() { dc exec -T postgres-primary \
   psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming'"; }
@@ -102,6 +102,9 @@ mongo_core_scope() { dc exec -T -e MONGO_CORE_USER -e MONGO_CORE_PASSWORD -e MON
   const write = d => { try { return d.smoke.updateOne({_id: 1}, {$set: {ok: 1}}, {upsert: true}).acknowledged; } catch (e) { return e.code; } };
   [core, db.getSiblingDB("smoke_other"), db.getSiblingDB("admin")].map(write).join()'; }
 check "mongo core user writes only its own db" "true,13,13" mongo_core_scope
+
+mongo_core_roles() { mongo_eval "db.getSiblingDB(process.env.MONGO_CORE_DB).getUser(process.env.MONGO_CORE_USER).roles.map(r => r.role + '@' + r.db).sort().join(',')"; }
+check "mongo core roles" "readWrite@$MONGO_CORE_DB" mongo_core_roles
 
 # 2번째 멤버: 투표권 없이 합류하고, 정상 종료하면 목록에서 빠지고, 다시 뜨면 다시 합류한다.
 mongo_member() { mongo_eval 'const m = rs.conf().members.find(m => m.host === "mongo-replica:27017");

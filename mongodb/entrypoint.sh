@@ -26,7 +26,7 @@ if [ -n "${MONGO_PRIMARY_ADDR:-}${MONGO_MEMBER_ADDR:-}" ]; then
   check_addr MONGO_MEMBER_ADDR "$MONGO_MEMBER_ADDR"
   [ "$MONGO_PRIMARY_ADDR" != "$MONGO_MEMBER_ADDR" ] || { echo "MONGO_MEMBER_ADDR must differ from MONGO_PRIMARY_ADDR" >&2; exit 1; }
   # 계정은 복제로 따라온다. 관리자 비밀번호를 2번째 호스트에 둘 이유가 없다.
-  [ -z "${MONGO_INITDB_ROOT_USERNAME:-}${MONGO_INITDB_ROOT_PASSWORD:-}" ] || { echo "MONGO_INITDB_ROOT_* must not be set with MONGO_PRIMARY_ADDR" >&2; exit 1; }
+  [ -z "${MONGO_INITDB_ROOT_USERNAME:-}${MONGO_INITDB_ROOT_PASSWORD:-}${MONGO_INITDB_ROOT_USERNAME_FILE:-}${MONGO_INITDB_ROOT_PASSWORD_FILE:-}" ] || { echo "MONGO_INITDB_ROOT_* must not be set with MONGO_PRIMARY_ADDR" >&2; exit 1; }
 fi
 
 dst=/etc/mongo-keyfile

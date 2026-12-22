@@ -1,5 +1,5 @@
 #!/bin/sh
-# replica set 을 한 번만 초기화한다. 이미 초기화돼 있으면 아무것도 하지 않는다.
+# replica set 을 한 번만 초기화한다. 이미 초기화돼 있으면 계정만 맞춘다.
 # 필요: MONGO_REPLSET, MONGO_RS_MEMBERS (host:port 쉼표 목록), MONGO_INITDB_ROOT_USERNAME / PASSWORD,
 # MONGO_MONITOR_USER / PASSWORD (exporter 용 clusterMonitor 계정. primary 선출 뒤 없으면 만들고, 역할이 같은 기존 계정이면 비밀번호만 맞추며, 역할이 다르면 실패한다).
 # 선택: MONGO_CORE_USER / PASSWORD / DB (코어 전용 계정. MONGO_CORE_DB 에 만들고 그 DB 의 readWrite 만 준다. 셋을 모두 주거나 모두 비운다).
@@ -12,8 +12,8 @@ if [ -n "${MONGO_CORE_USER:-}${MONGO_CORE_PASSWORD:-}${MONGO_CORE_DB:-}" ]; then
   [ -n "${MONGO_CORE_USER:-}" ] && [ -n "${MONGO_CORE_PASSWORD:-}" ] && [ -n "${MONGO_CORE_DB:-}" ] \
     || { echo "MONGO_CORE_USER / PASSWORD / DB must be set together" >&2; exit 1; }
   case "$MONGO_CORE_DB" in
-    admin|local|config) echo "MONGO_CORE_DB must not be a system database" >&2; exit 1 ;;
     *[!A-Za-z0-9_-]*) echo "MONGO_CORE_DB must contain only letters, digits, _ and -" >&2; exit 1 ;;
+    [Aa][Dd][Mm][Ii][Nn]|[Ll][Oo][Cc][Aa][Ll]|[Cc][Oo][Nn][Ff][Ii][Gg]) echo "MONGO_CORE_DB must not be a system database" >&2; exit 1 ;;
   esac
 fi
 # 개행은 거부한다.

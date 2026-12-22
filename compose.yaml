@@ -101,6 +101,8 @@ services:
       - mongo-data:/data/db
     secrets:
       - mongo-keyfile
+    # 목록에 2번째 멤버가 있으면 (죽어 있어도) mongod 의 종료 대기 (기본 15초) 때문에 기본 10초로는 모자란다.
+    stop_grace_period: 40s
     healthcheck:
       test: ["CMD-SHELL", "[ \"$$(mongosh --quiet --eval 'db.adminCommand({ping: 1}).ok')\" = 1 ]"]
       interval: 5s
@@ -129,7 +131,7 @@ services:
       mongo:
         condition: service_healthy
 
-  # 한 번 돌고 끝나는 replica set 초기화. 이미 초기화돼 있으면 아무것도 하지 않는다.
+  # 한 번 돌고 끝나는 replica set 초기화. 이미 초기화돼 있으면 계정만 맞춘다.
   # `up --wait` 중에 끝나면 compose 가 실패로 보므로 프로필로 빼고 `docker compose run --rm mongo-init` 으로 따로 실행한다.
   mongo-init:
     profiles: [init]
