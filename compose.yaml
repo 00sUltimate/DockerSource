@@ -74,6 +74,23 @@ services:
       timeout: 3s
       retries: 10
 
+  # 복제본 (평시에는 없는 2번째 노드를 흉내). primary 와 같은 비밀번호로 붙는다.
+  redis-replica:
+    build: ./redis
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_AUTH_DISABLED: ${REDIS_AUTH_DISABLED:-}
+      REDIS_MAXMEMORY: ${REDIS_MAXMEMORY:-256mb}
+      REDIS_PRIMARY_HOST: redis
+    healthcheck:
+      test: ["CMD-SHELL", "[ -z \"$$REDIS_PASSWORD\" ] || export REDISCLI_AUTH=\"$$REDIS_PASSWORD\"; redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    depends_on:
+      redis:
+        condition: service_healthy
+
   mongo:
     build: ./mongodb
     environment:

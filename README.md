@@ -19,6 +19,9 @@ Endless Trip 데이터 계층 (PostgreSQL · PgBouncer · Redis · MongoDB · Ng
 - 역할 강제: replica 볼륨에 `standby.signal` 이 없거나 primary 볼륨에 있으면 기동을 거부한다. 이때는 디렉터리를 비우고 다시 시작한다.
 - Nginx `proxy_timeout`: PgBouncer · Redis 1시간, PG 직결 6시간 (Flyway · Batch 장시간 쿼리).
 - Redis: 영속화 없음, `noeviction`. 복제본은 `REDIS_PRIMARY_HOST` 로 켜며 primary 와 같은 `REDIS_PASSWORD` 로 인증한다 (`masterauth`). Sentinel · 자동 승격 없음.
+  - 복제본에서는 `REDIS_MAXMEMORY` 가 적용되지 않는다 (`replica-ignore-maxmemory` 기본값). 복제본 호스트는 데이터 크기의 약 2배 메모리가 필요하다 — 전체 재동기화 동안 옛 · 새 데이터를 함께 둔다 (`repl-diskless-load swapdb`).
+  - 복제본은 받은 RDB 를 디스크에 남기지 않고, 기동 때 `/data/dump.rdb` 가 있으면 지운다 (primary 도 같다). primary 에 닿지 못해도 기동하며, 새로 띄운 경우와 재시작한 경우는 빈 상태로 응답한다. 동기화한 뒤 링크가 끊기면 마지막으로 받은 데이터를 계속 응답한다 (`replica-serve-stale-data yes`).
+  - `REDIS_PRIMARY_HOST` 는 호스트명 또는 IPv4 (IPv6 불가), `REDIS_PRIMARY_PORT` 는 1~65535 이며 `REDIS_PRIMARY_HOST` 없이는 줄 수 없다.
 - MongoDB: `mongodb/rs-init.sh` 가 `MONGO_RS_MEMBERS` (쉼표 구분 `host:port`) 로 `rs.initiate` 를 한 번만 실행한다. 이미 초기화됐으면 아무것도 하지 않는다.
 
 ## Exporter
