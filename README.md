@@ -9,7 +9,7 @@ Endless Trip 데이터 계층 (PostgreSQL · PgBouncer · Redis · MongoDB · Ng
 |---|---|---|---|---|
 | `postgres/` | `postgres:16.16-alpine` | 5432 | `PG_ROLE` (`primary` \| `replica`), `POSTGRES_PASSWORD`, `REPLICATION_PASSWORD`, `APP_DB_USER`, `APP_DB_PASSWORD`, `MONITOR_DB_USER`, `MONITOR_DB_PASSWORD`; replica 는 `PRIMARY_HOST` 추가 | `REPLICATION_USER` (기본 `replicator`), `PG_HBA_REPLICATION_CIDRS` (기본 사설 대역 3개), `PRIMARY_PORT` |
 | `pgbouncer/` | `alpine:3.25` + `apk add pgbouncer` (1.26.1) | 6432 | `PGBOUNCER_DB_HOST`, `PGBOUNCER_DB_NAME`, `PGBOUNCER_DB_USER`, `PGBOUNCER_DB_PASSWORD`, `PGBOUNCER_STATS_USER`, `PGBOUNCER_STATS_PASSWORD` | `PGBOUNCER_DB_PORT` |
-| `redis/` | `redis:7.4-alpine` | 6379 | `REDIS_PASSWORD` (비우면 기동 실패. 무인증은 `REDIS_AUTH_DISABLED=true` 일 때만) | `REDIS_MAXMEMORY` (기본 256mb) |
+| `redis/` | `redis:7.4-alpine` | 6379 | `REDIS_PASSWORD` (비우면 기동 실패. 무인증은 `REDIS_AUTH_DISABLED=true` 일 때만) | `REDIS_MAXMEMORY` (기본 256mb), `REDIS_PRIMARY_HOST` · `REDIS_PRIMARY_PORT` (기본 6379) — 주면 그 primary 의 읽기 전용 복제본으로 기동 |
 | `mongodb/` | `mongo:7.0` | 27017 | `MONGO_REPLSET`, keyFile (`/run/secrets/mongo-keyfile` 에 마운트), `MONGO_INITDB_ROOT_USERNAME` / `PASSWORD` (`rs-init.sh` 는 `MONGO_MONITOR_USER` / `PASSWORD` 도 필요) | `MONGO_KEYFILE_SRC` |
 | `nginx/` | `nginx:1.28-alpine` | 6432 (PgBouncer) · 5432 (PG 직결) · 6379 (Redis) · 8081 (`/nginx_status`, 사설 대역만) | `PGBOUNCER_UPSTREAM`, `POSTGRES_UPSTREAM`, `REDIS_UPSTREAM` (`host:port`) | |
 
@@ -18,7 +18,7 @@ Endless Trip 데이터 계층 (PostgreSQL · PgBouncer · Redis · MongoDB · Ng
 - 앱 계정: primary 첫 기동 시 `APP_DB_USER` 를 비-superuser 로 만들고 `POSTGRES_DB` 의 소유자로 둔다 (Flyway 가 테이블 생성 가능). PgBouncer 도 이 계정으로 접속한다. `POSTGRES_USER` 는 관리용이다.
 - 역할 강제: replica 볼륨에 `standby.signal` 이 없거나 primary 볼륨에 있으면 기동을 거부한다. 이때는 디렉터리를 비우고 다시 시작한다.
 - Nginx `proxy_timeout`: PgBouncer · Redis 1시간, PG 직결 6시간 (Flyway · Batch 장시간 쿼리).
-- Redis: 영속화 없음, `noeviction`.
+- Redis: 영속화 없음, `noeviction`. 복제본은 `REDIS_PRIMARY_HOST` 로 켜며 primary 와 같은 `REDIS_PASSWORD` 로 인증한다 (`masterauth`). Sentinel · 자동 승격 없음.
 - MongoDB: `mongodb/rs-init.sh` 가 `MONGO_RS_MEMBERS` (쉼표 구분 `host:port`) 로 `rs.initiate` 를 한 번만 실행한다. 이미 초기화됐으면 아무것도 하지 않는다.
 
 ## Exporter
