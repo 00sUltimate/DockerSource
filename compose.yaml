@@ -275,7 +275,7 @@ services:
         condition: service_healthy
 
   # 모니터링. 운영 실행 정의는 monitoring/compose.yaml 이다 (README). 로컬에는 WAS 가 없어 targets/local 에 was.yml 이 없다.
-  # AIOPS_WEBHOOK_URL 은 로컬에 수신 서버가 없어도 된다 (알림이 발화할 때만 전송을 시도한다).
+  # AIOPS_WEBHOOK_URL 은 로컬에 수신 서버가 없어도 된다 (로컬에서도 was 의 TargetsAbsent 가 5분 뒤 발화해 전송 실패 · 재시도 로그가 남는다).
   prometheus:
     <<: *hardening
     build: ./prometheus
