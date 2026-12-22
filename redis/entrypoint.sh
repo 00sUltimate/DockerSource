@@ -39,6 +39,9 @@ repl-diskless-load swapdb"
 masterauth \"$REDIS_PASSWORD\""
 fi
 
+# 영속화하지 않으므로 남아 있는 스냅숏 (이전 이미지 볼륨 · 수동 SAVE) 은 항상 옛 데이터다. 읽지 않게 지운다.
+rm -f /data/dump.rdb
+
 # 설정을 stdin 으로 넘겨 비밀번호가 프로세스 인자 · 파일에 남지 않게 하고, exec 로 redis-server 가 PID 1 이 되게 한다.
 exec docker-entrypoint.sh redis-server - <<CONF
 save ""
