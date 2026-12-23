@@ -1,0 +1,3 @@
+# 형식 · role 값은 node.yml 과 같다. 로컬 cAdvisor 는 하나라 postgres 로 둔다.
+- targets: ["cadvisor:9101"]
+  labels: {target: "cadvisor:postgres", role: postgres}
