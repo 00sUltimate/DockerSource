@@ -24,7 +24,7 @@ psql_via_nginx() { dc exec -T -e PGPASSWORD postgres-primary \
   psql -h nginx -p "$1" -U "$APP_DB_USER" -d "$POSTGRES_DB" -Atc 'SELECT 1'; }
 redis_via_nginx() { dc exec -T -e REDISCLI_AUTH redis redis-cli --no-auth-warning -h nginx "$@"; }
 # 컨테이너에 이미 있는 환경변수로 eval 안에서 인증한다.
-mongo_eval() { dc exec -T -e MONGO_MONITOR_USER -e MONGO_CORE_USER -e MONGO_CORE_DB mongo mongosh --quiet --eval \
+mongo_eval() { dc exec -T -e MONGO_MONITOR_USER -e MONGO_CORE_USER -e MONGO_CORE_DB -e MONGO_LOG_USER mongo mongosh --quiet --eval \
   "db.getSiblingDB('admin').auth(process.env.MONGO_INITDB_ROOT_USERNAME, process.env.MONGO_INITDB_ROOT_PASSWORD); $1"; }
 repl_count() { dc exec -T postgres-primary \
   psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT count(*) FROM pg_stat_replication WHERE state = 'streaming'"; }
@@ -106,6 +106,48 @@ check "mongo core user writes only its own db" "true,13,13" mongo_core_scope
 mongo_core_roles() { mongo_eval "db.getSiblingDB(process.env.MONGO_CORE_DB).getUser(process.env.MONGO_CORE_USER).roles.map(r => r.role + '@' + r.db).sort().join(',')"; }
 check "mongo core roles" "readWrite@$MONGO_CORE_DB" mongo_core_roles
 
+# 앱 로그: 적재 계정은 Nginx 를 거쳐 app_logs 에 넣기만 한다 (13 = Unauthorized).
+: "${MONGO_LOG_USER:?}" "${MONGO_LOG_PASSWORD:?}" "${MONGO_LOG_CAPPED_BYTES:?}"
+mongo_log() { # nginx 호스트, 식 (core = MONGO_CORE_DB) -> 값 또는 오류 코드
+  dc exec -T -e MONGO_LOG_USER -e MONGO_LOG_PASSWORD -e MONGO_CORE_DB mongo mongosh --quiet --nodb --eval "
+    const core = new Mongo('mongodb://$1:27017/?directConnection=true').getDB(process.env.MONGO_CORE_DB);
+    core.auth(process.env.MONGO_LOG_USER, process.env.MONGO_LOG_PASSWORD);
+    let out; try { out = $2; } catch (e) { out = e.code; } print(out);"; }
+log_insert='core.app_logs.insertOne({timestamp: new Date(), level: "INFO", message: "smoke"}).acknowledged'
+check "nginx -> mongo log user inserts into app_logs" true mongo_log nginx "$log_insert"
+check "mongo log user cannot read app_logs" 13 mongo_log nginx 'core.app_logs.findOne()'
+check "mongo log user cannot delete from app_logs" 13 mongo_log nginx 'core.app_logs.deleteOne({})'
+check "mongo log user cannot insert elsewhere" 13 mongo_log nginx 'core.smoke.insertOne({})'
+check "mongo log user lists collections" true mongo_log nginx 'core.getCollectionNames().includes("app_logs")'
+
+# 상한을 1 MiB 로 줄여 넘치게 넣고 .env 값으로 되돌린다. rs-init.sh 재실행 검사를 겸한다.
+reinit_ok() { # -e NAME=값 ... -> 성공하면 ok, 실패하면 출력
+  if out=$(dc run --rm --no-deps -T "$@" mongo-init 2>&1); then echo ok; else echo "$out"; fi; }
+app_logs() { mongo_eval "const logs = db.getSiblingDB(process.env.MONGO_CORE_DB).app_logs; $1"; }
+cap() { app_logs 'logs.stats().maxSize'; }
+check "rs-init rerun with a smaller cap" ok reinit_ok -e MONGO_LOG_CAPPED_BYTES=1048576
+check "app_logs cap shrunk" 1048576 cap
+check "mongo log user inserts 3 MiB" 3001 mongo_log nginx '[{message: "oldest"}, ...Array.from({length: 3000}, (_, i) => ({message: "fill" + i, pad: "x".repeat(1024)}))]
+  .map(d => ({timestamp: new Date(), level: "INFO", ...d})).reduce((b, d) => b.insert(d), core.app_logs.initializeOrderedBulkOp()).execute().insertedCount'
+check "app_logs stays under the cap, oldest gone, newest kept" "true,0,1" app_logs \
+  '[logs.stats().size <= 1048576, ...["oldest", "fill2999"].map(message => logs.countDocuments({message}))].join()'
+check "app_logs level + timestamp query uses the index" "true,false" app_logs \
+  'const plan = JSON.stringify(logs.find({level: "ERROR", timestamp: {$gte: new Date(0)}}).sort({timestamp: -1}).explain().queryPlanner.winningPlan);
+  [plan.includes("level_1_timestamp_-1"), plan.includes("COLLSCAN")].join()'
+check "rs-init rerun with the configured cap" ok reinit_ok
+check "app_logs cap restored" "$MONGO_LOG_CAPPED_BYTES" cap
+
+partial_log_env() { reinit_ok -e MONGO_LOG_CAPPED_BYTES= | grep -o 'MONGO_LOG_USER / .* together'; }
+check "rs-init rejects partial MONGO_LOG_*" "MONGO_LOG_USER / PASSWORD / CAPPED_BYTES must be set together" partial_log_env
+# capped 가 아닌 app_logs 는 그대로 두고 실패한다. 별도 DB 에서 보고 지운다.
+plain_app_logs() {
+  mongo_eval 'db.getSiblingDB("smoke_plain").app_logs.insertOne({_id: 1})' >/dev/null
+  reinit_ok -e MONGO_CORE_DB=smoke_plain | grep -o 'app_logs already exists and is not capped' | head -n 1
+  mongo_eval 'const d = db.getSiblingDB("smoke_plain"); print([d.app_logs.countDocuments(), d.app_logs.isCapped(), d.getUser(process.env.MONGO_LOG_USER)].join()); d.dropAllUsers(); d.dropDatabase();' | head -n 1
+}
+check "rs-init refuses a non-capped app_logs" "app_logs already exists and is not capped
+1,false," plain_app_logs
+
 # 2번째 멤버: 투표권 없이 합류하고, 정상 종료하면 목록에서 빠지고, 다시 뜨면 다시 합류한다.
 mongo_member() { mongo_eval 'const m = rs.conf().members.find(m => m.host === "mongo-replica:27017");
   m ? [m.votes, m.priority, rs.status().members.find(s => s.name === m.host).stateStr].join() : "absent"'; }
@@ -164,7 +206,7 @@ replica_reads() {
     sh "$workers" "$APP_DB_USER" "$POSTGRES_DB"; }
 check "nginx 5433 -> replica on every connection" t replica_reads
 
-# 복제본 주소를 주지 않은 nginx 를 하나 더 띄운다. SHOW VERSION 은 PgBouncer 만 답한다.
+# 복제본 · MongoDB 주소를 주지 않은 nginx 를 하나 더 띄운다. SHOW VERSION 은 PgBouncer 만 답한다.
 # 복제본을 멈추기 전에 띄우고 지운다 (멈춘 복제본의 IP 를 가져가지 않게).
 solo="smoke-nginx-solo-$$"
 trap 'docker rm -f "$solo" >/dev/null 2>&1 || true' EXIT
@@ -173,13 +215,16 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 # compose 는 진행 상황도 stderr 로 내므로 실패했을 때만 보인다.
 quiet() { out=$("$@" 2>&1) || { printf '%s\n' "$out" >&2; return 1; }; }
-quiet dc run -d --no-deps --name "$solo" -e POSTGRES_REPLICA_UPSTREAM= nginx
+quiet dc run -d --no-deps --name "$solo" -e POSTGRES_REPLICA_UPSTREAM= -e MONGODB_UPSTREAM= nginx
 solo_pgbouncer() {
   PGPASSWORD="$PGBOUNCER_STATS_PASSWORD" dc exec -T -e PGPASSWORD postgres-primary \
     psql -h "$solo" -p 5433 -U "$PGBOUNCER_STATS_USER" -d pgbouncer -Atc 'SHOW VERSION' | cut -d' ' -f1; }
 retry_check "nginx without replica upstream: 5433 -> pgbouncer" PgBouncer solo_pgbouncer
 solo_read() { read_recovery "$solo"; }
 check "nginx without replica upstream: 5433 query" f solo_read
+# 0.0.0.0 만 본다. 127.0.0.11 은 도커 내장 DNS 다.
+solo_ports() { docker exec "$solo" netstat -ltn | sed -n 's/.* 0\.0\.0\.0:\([0-9][0-9]*\) .*/\1/p' | sort -un | paste -sd' ' -; }
+check "nginx without mongodb upstream: listening ports" "5432 5433 6379 6432 8081" solo_ports
 docker rm -f "$solo" >/dev/null
 
 quiet dc stop postgres-replica
@@ -187,6 +232,18 @@ quiet dc stop postgres-replica
 check "nginx 5433 -> pgbouncer after replica stop (pg_is_in_recovery f)" f replica_read
 quiet dc start postgres-replica
 retry_check "nginx 5433 -> replica again after restart" t replica_read
+
+# MongoDB 가 꺼진 채 nginx 를 띄운다. 다른 포트는 바로 되고, 27017 은 MongoDB 가 돌아오면 재기동 없이 이어진다.
+quiet dc stop mongo
+quiet dc run -d --no-deps --name "$solo" nginx
+retry_check "nginx starts while mongo is down: 5433 query" t solo_read
+quiet dc start mongo
+solo_log_insert() { mongo_log "$solo" "$log_insert"; }
+retry_check "nginx started without mongo: 27017 works once mongo is back" true solo_log_insert
+docker rm -f "$solo" >/dev/null
+# 임시 nginx 가 가져갔던 IP 를 mongo 에 돌려준다. 비워 두면 다음 실행에서 재시작한 복제본이 그 IP 를 받아, 옛 IP 를 쥔 nginx 의 5433 검사가 실패한다.
+quiet dc stop mongo
+quiet dc start mongo
 
 [ "$fail" -eq 0 ] && echo "smoke passed"
 exit "$fail"

@@ -1,9 +1,21 @@
 # shellcheck shell=sh
-# 5433 upstream 의 server 줄을 만든다. envsubst 에는 조건문이 없어 템플릿 처리 전에 여기서 정한다.
+# 5433 upstream 의 server 줄과 27017 블록을 만든다. envsubst 에는 조건문이 없어 템플릿 처리 전에 여기서 정한다.
 # max_fails=0: 예비가 한 번 실패해도 제외하지 않는다. 기본값이면 그 worker 의 5433 이 10초 동안 끊긴다.
 # 공식 entrypoint 가 source 하므로 set -u 같은 셸 옵션을 바꾸지 않는다.
 if [ -n "${POSTGRES_REPLICA_UPSTREAM:-}" ]; then
   export POSTGRES_READ_SERVERS="server ${POSTGRES_REPLICA_UPSTREAM}; server ${PGBOUNCER_UPSTREAM} backup max_fails=0;"
 else
   export POSTGRES_READ_SERVERS="server ${PGBOUNCER_UPSTREAM};"
+fi
+
+# resolve: 이름을 실행 중에 해석한다. MongoDB 가 꺼져 이름이 풀리지 않아도 nginx 가 뜬다. IP 는 DNS 목록이 비어도 떠야 하므로 넣지 않는다.
+if [ -n "${MONGODB_UPSTREAM:-}" ]; then
+  case "${MONGODB_UPSTREAM%:*}" in
+    *[!0-9.]*) mongodb_server="zone mongodb 64k; resolver ${NGINX_LOCAL_RESOLVERS} valid=10s; server ${MONGODB_UPSTREAM} resolve;" ;;
+    *) mongodb_server="server ${MONGODB_UPSTREAM};" ;;
+  esac
+  export MONGODB_STREAM="upstream mongodb { ${mongodb_server} }
+server { listen 27017; proxy_pass mongodb; proxy_timeout 1h; }"
+else
+  export MONGODB_STREAM=
 fi
