@@ -21,7 +21,7 @@ groups:
         for: 1m
         labels: {target: "ecs:was-api", severity: critical}
       # 태스크당 요청률 규칙은 넣지 않는다: 기준인 태스크당 처리량이 부하측정 (WBS 5.3 · 6.2) 전까지 미확정이다.
-      # 축소 후보 (A10). 요청 조건 (처리량의 30%) 은 같은 이유로 빼고 CPU 만 본다. Agent 가 정책으로 최종 판정한다.
+      # 축소 후보 (A10). 요청 조건 (처리량의 30%) 은 같은 이유로 빼고 CPU 만 본다. Agent 의 축소 판정은 받는 쪽 구현 뒤다.
       # 태스크가 2개 이상일 때만: 1개 (최소) 면 줄일 것이 없다.
       - alert: WasScaleInCandidate
         expr: |
