@@ -48,6 +48,7 @@ Endless Trip 데이터 계층 (PostgreSQL · PgBouncer · Redis · MongoDB · Ng
 | exporter | 이미지 | 포트 | 대상 · 접속 | 계정 (최소 권한) |
 |---|---|---|---|---|
 | node | `prom/node-exporter:v1.13.1` | 9100 | 호스트. `network_mode: host`, `pid: host`, `/:/host:ro,rslave`, `--path.rootfs=/host` (`node-exporter/compose.yaml`) | 없음 |
+| cadvisor | `gcr.io/cadvisor/cadvisor:v0.55.1` | 9101 | 호스트의 컨테이너별 CPU · 메모리. 운영 실행 정의는 인프라 저장소, 대상 파일은 `cadvisor.yml` (라벨은 node 와 같다), 대시보드는 `grafana/dashboards/containers.json` | 없음 |
 | postgres | `quay.io/prometheuscommunity/postgres-exporter:v0.21.1` | 9187 | `DATA_SOURCE_URI` · `DATA_SOURCE_USER` · `DATA_SOURCE_PASS` | `MONITOR_DB_USER`: LOGIN + `pg_monitor` (primary 첫 기동 때 생성, replica 는 복제로 따라옴) |
 | pgbouncer | `quay.io/prometheuscommunity/pgbouncer-exporter:v0.12.1` | 9127 | `PGBOUNCER_EXPORTER_CONNECTION_STRING` (비밀번호 없음) + `PGPASSWORD` (가상 DB `pgbouncer`) | `PGBOUNCER_STATS_USER`: `stats_users` |
 | redis | `oliver006/redis_exporter:v1.99.0` | 9121 | `REDIS_ADDR` · `REDIS_PASSWORD` | Redis 비밀번호 |
