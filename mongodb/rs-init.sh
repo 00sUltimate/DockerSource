@@ -3,6 +3,8 @@
 # 필요: MONGO_REPLSET, MONGO_RS_MEMBERS (host:port 쉼표 목록), MONGO_INITDB_ROOT_USERNAME / PASSWORD,
 # MONGO_MONITOR_USER / PASSWORD (exporter 용 clusterMonitor 계정. primary 선출 뒤 없으면 만들고, 역할이 같은 기존 계정이면 비밀번호만 맞추며, 역할이 다르면 실패한다).
 # 선택: MONGO_CORE_USER / PASSWORD / DB (코어 전용 계정. MONGO_CORE_DB 에 만들고 그 DB 의 readWrite 만 준다. 셋을 모두 주거나 모두 비운다).
+# 선택: MONGO_LOG_USER / PASSWORD / CAPPED_BYTES (앱 로그 적재 계정과 capped 컬렉션 app_logs. MONGO_CORE_DB 에 만들고 app_logs insert 와 컬렉션 목록만 허용한다.
+# 셋을 모두 주거나 모두 비운다. 다시 돌리면 상한과 비밀번호를 맞추며, 상한을 줄이면 넘치는 오래된 로그가 지워진다. app_logs 가 capped 가 아니면 실패한다).
 # 초기화는 첫 번째 멤버로, 계정 작업은 선출된 primary 로 접속한다. 비밀번호는 인자가 아니라 eval 안에서 환경변수로 쓴다.
 set -eu
 
@@ -16,11 +18,19 @@ if [ -n "${MONGO_CORE_USER:-}${MONGO_CORE_PASSWORD:-}${MONGO_CORE_DB:-}" ]; then
     [Aa][Dd][Mm][Ii][Nn]|[Ll][Oo][Cc][Aa][Ll]|[Cc][Oo][Nn][Ff][Ii][Gg]) echo "MONGO_CORE_DB must not be a system database" >&2; exit 1 ;;
   esac
 fi
+if [ -n "${MONGO_LOG_USER:-}${MONGO_LOG_PASSWORD:-}${MONGO_LOG_CAPPED_BYTES:-}" ]; then
+  [ -n "${MONGO_LOG_USER:-}" ] && [ -n "${MONGO_LOG_PASSWORD:-}" ] && [ -n "${MONGO_LOG_CAPPED_BYTES:-}" ] \
+    || { echo "MONGO_LOG_USER / PASSWORD / CAPPED_BYTES must be set together" >&2; exit 1; }
+  [ -n "${MONGO_CORE_DB:-}" ] || { echo "MONGO_LOG_* requires MONGO_CORE_USER / PASSWORD / DB" >&2; exit 1; }
+  case "$MONGO_LOG_CAPPED_BYTES" in
+    *[!0-9]*|0*) echo "MONGO_LOG_CAPPED_BYTES must be a positive integer" >&2; exit 1 ;;
+  esac
+fi
 # 개행은 거부한다.
-for v in "$MONGO_MONITOR_USER" "$MONGO_MONITOR_PASSWORD" "${MONGO_CORE_USER:-}" "${MONGO_CORE_PASSWORD:-}"; do
+for v in "$MONGO_MONITOR_USER" "$MONGO_MONITOR_PASSWORD" "${MONGO_CORE_USER:-}" "${MONGO_CORE_PASSWORD:-}" "${MONGO_LOG_USER:-}" "${MONGO_LOG_PASSWORD:-}"; do
   case "$v" in
     *'
-'*) echo "MONGO_MONITOR_* / MONGO_CORE_* must not contain a newline" >&2; exit 1 ;;
+'*) echo "MONGO_MONITOR_* / MONGO_CORE_* / MONGO_LOG_* must not contain a newline" >&2; exit 1 ;;
   esac
 done
 # root 와 같은 이름이면 기존 root 의 역할이 바뀌므로 거부한다.
@@ -80,4 +90,23 @@ exec mongosh --quiet --host "$first" --eval '
       [{role: "clusterMonitor", db: "admin"}, {role: "read", db: "local"}]);
     const coreDb = process.env.MONGO_CORE_DB;
     // 계정을 코어의 DB 에 두면 접속 URI 에 authSource 가 필요 없다.
-    if (coreDb) ensureUser("core", coreDb, process.env.MONGO_CORE_USER, process.env.MONGO_CORE_PASSWORD, [{role: "readWrite", db: coreDb}]);'
+    if (coreDb) ensureUser("core", coreDb, process.env.MONGO_CORE_USER, process.env.MONGO_CORE_PASSWORD, [{role: "readWrite", db: coreDb}]);
+    if (process.env.MONGO_LOG_USER) {
+      const core = admin.getSiblingDB(coreDb);
+      const size = Number(process.env.MONGO_LOG_CAPPED_BYTES);
+      // 계정보다 먼저 만든다. 적재기가 먼저 붙으면 첫 쓰기가 일반 컬렉션을 만든다.
+      const existing = core.getCollectionInfos({name: "app_logs"})[0];
+      if (!existing) core.createCollection("app_logs", {capped: true, size});
+      else if (existing.options.capped) core.runCommand({collMod: "app_logs", cappedSize: size});
+      else throw new Error("app_logs already exists and is not capped; refusing to change it");
+      core.app_logs.createIndexes([{timestamp: -1}, {level: 1, timestamp: -1}]);
+      print("app_logs capped at " + size + " bytes");
+      const role = "appLogsWriter";
+      const privileges = [
+        {resource: {db: coreDb, collection: "app_logs"}, actions: ["insert"]},
+        {resource: {db: coreDb, collection: ""}, actions: ["listCollections"]},
+      ];
+      if (core.getRole(role)) core.updateRole(role, {privileges, roles: []});
+      else core.createRole({role, privileges, roles: []});
+      ensureUser("log", coreDb, process.env.MONGO_LOG_USER, process.env.MONGO_LOG_PASSWORD, [{role, db: coreDb}]);
+    }'

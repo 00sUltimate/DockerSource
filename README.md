@@ -10,26 +10,29 @@ Endless Trip 데이터 계층 (PostgreSQL · PgBouncer · Redis · MongoDB · Ng
 | `postgres/` | `postgres:16.16-alpine` | 5432 | `PG_ROLE` (`primary` \| `replica`), `POSTGRES_PASSWORD`, `REPLICATION_PASSWORD`, `APP_DB_USER`, `APP_DB_PASSWORD`, `MONITOR_DB_USER`, `MONITOR_DB_PASSWORD`; replica 는 `PRIMARY_HOST` 추가 | `REPLICATION_USER` (기본 `replicator`), `PG_HBA_REPLICATION_CIDRS` (기본 사설 대역 3개), `PRIMARY_PORT` |
 | `pgbouncer/` | `alpine:3.25` + `apk add pgbouncer` (1.26.1) | 6432 | `PGBOUNCER_DB_HOST`, `PGBOUNCER_DB_NAME`, `PGBOUNCER_DB_USER`, `PGBOUNCER_DB_PASSWORD`, `PGBOUNCER_STATS_USER`, `PGBOUNCER_STATS_PASSWORD` | `PGBOUNCER_DB_PORT` |
 | `redis/` | `redis:7.4-alpine` | 6379 | `REDIS_PASSWORD` (비우면 기동 실패. 무인증은 `REDIS_AUTH_DISABLED=true` 일 때만) | `REDIS_MAXMEMORY` (기본 256mb), `REDIS_PRIMARY_HOST` · `REDIS_PRIMARY_PORT` (기본 6379) — 주면 그 primary 의 읽기 전용 복제본으로 기동 |
-| `mongodb/` | `mongo:7.0` | 27017 | `MONGO_REPLSET`, keyFile (`/run/secrets/mongo-keyfile` 에 마운트), `MONGO_INITDB_ROOT_USERNAME` / `PASSWORD` (`rs-init.sh` 는 `MONGO_MONITOR_USER` / `PASSWORD` 도 필요). 2번째 멤버는 `MONGO_INITDB_ROOT_*` 를 주지 않는다 | `MONGO_KEYFILE_SRC`, `MONGO_PRIMARY_ADDR` · `MONGO_MEMBER_ADDR` (`host:port`) — 주면 투표권 없는 멤버로 합류. `rs-init.sh` 용: `MONGO_CORE_USER` · `MONGO_CORE_PASSWORD` · `MONGO_CORE_DB` — 주면 코어 계정 생성 |
-| `nginx/` | `nginx:1.28-alpine` | 6432 (PgBouncer) · 5432 (PG 직결) · 5433 (PG 읽기) · 6379 (Redis) · 8081 (`/nginx_status`, 사설 대역만) | `PGBOUNCER_UPSTREAM`, `POSTGRES_UPSTREAM`, `REDIS_UPSTREAM` (`host:port`) | `POSTGRES_REPLICA_UPSTREAM` (`host:port`, 5433 의 1순위) |
+| `mongodb/` | `mongo:7.0` | 27017 | `MONGO_REPLSET`, keyFile (`/run/secrets/mongo-keyfile` 에 마운트), `MONGO_INITDB_ROOT_USERNAME` / `PASSWORD` (`rs-init.sh` 는 `MONGO_MONITOR_USER` / `PASSWORD` 도 필요). 2번째 멤버는 `MONGO_INITDB_ROOT_*` 를 주지 않는다 | `MONGO_KEYFILE_SRC`, `MONGO_PRIMARY_ADDR` · `MONGO_MEMBER_ADDR` (`host:port`) — 주면 투표권 없는 멤버로 합류. `rs-init.sh` 용: `MONGO_CORE_USER` · `MONGO_CORE_PASSWORD` · `MONGO_CORE_DB` — 주면 코어 계정 생성, `MONGO_LOG_USER` · `MONGO_LOG_PASSWORD` · `MONGO_LOG_CAPPED_BYTES` — 주면 앱 로그 컬렉션과 적재 계정 생성 |
+| `nginx/` | `nginx:1.28-alpine` | 6432 (PgBouncer) · 5432 (PG 직결) · 5433 (PG 읽기) · 6379 (Redis) · 27017 (MongoDB, `MONGODB_UPSTREAM` 을 줄 때만) · 8081 (`/nginx_status`, 사설 대역만) | `PGBOUNCER_UPSTREAM`, `POSTGRES_UPSTREAM`, `REDIS_UPSTREAM` (`host:port`) | `POSTGRES_REPLICA_UPSTREAM` (`host:port`, 5433 의 1순위), `MONGODB_UPSTREAM` (`host:port`, 주면 27017 을 연다) |
 
 - PostgreSQL: `max_connections=100`, `wal_level=replica`, scram-sha-256. replica 는 데이터 디렉터리가 비어 있으면 `pg_basebackup -R` 로 받아 스트리밍 복제로 기동한다. WAL 아카이브는 후속 이슈.
 - PgBouncer: `transaction` 풀, `max_client_conn=200`, `default_pool_size=40`, `reserve_pool_size=5`, `max_prepared_statements=0` (PgJDBC `prepareThreshold=0` 전제).
 - 앱 계정: primary 첫 기동 시 `APP_DB_USER` 를 비-superuser 로 만들고 `POSTGRES_DB` 의 소유자로 둔다 (Flyway 가 테이블 생성 가능). PgBouncer 도 이 계정으로 접속한다. `POSTGRES_USER` 는 관리용이다.
 - 역할 강제: replica 볼륨에 `standby.signal` 이 없거나 primary 볼륨에 있으면 기동을 거부한다. 이때는 디렉터리를 비우고 다시 시작한다.
-- Nginx `proxy_timeout`: PgBouncer · Redis · PG 읽기 1시간, PG 직결 6시간 (Flyway · Batch 장시간 쿼리).
+- Nginx `proxy_timeout`: PgBouncer · Redis · PG 읽기 · MongoDB 1시간, PG 직결 6시간 (Flyway · Batch 장시간 쿼리).
 - Nginx 읽기 포트 5433: `POSTGRES_REPLICA_UPSTREAM` 복제본에 직결하고, 300ms 안에 연결되지 않으면 `PGBOUNCER_UPSTREAM` (primary) 으로 넘어간다. 값을 주지 않으면 PgBouncer 로만 간다. 복제 지연은 보지 않는다.
   - 복제본 주소는 **IP 로 준다.** 호스트 이름은 기동 때 한 번만 해석하며, 해석되지 않으면 nginx 전체가 기동에 실패한다 (`host not found in upstream`).
   - 실패한 복제본은 10초 동안 건너뛰고 (nginx 기본값, worker 별) 그 뒤 연결에서 다시 시도한다. 예비 PgBouncer 는 실패해도 제외하지 않는다 (`max_fails=0`).
   - 300ms 제한은 5433 의 PgBouncer 연결에도 걸린다.
   - 넘어가는 것은 TCP 연결이 실패할 때뿐이다. 복제본이 포트를 연 채 거절하면 (기동 중 · 연결 수 초과) 예비로 넘어가지 않는다.
   - 복제본 직결은 풀링이 없어 복제본의 `max_connections` (100) 를 직접 쓴다.
+- Nginx 27017: `MONGODB_UPSTREAM` 을 주면 열고, 없으면 듣지 않는다. 다른 업스트림과 달리 이름을 실행 중에 해석하므로 (`resolve`, 컨테이너의 `/etc/resolv.conf` DNS, 10초마다) MongoDB 가 꺼져 있거나 이름이 풀리지 않아도 기동하고, 주소가 바뀌어도 재기동이 필요 없다. 클라이언트는 `directConnection=true` 로 접속한다 (없으면 드라이버가 replica set 멤버 주소로 직접 붙으려 한다).
 - Redis: 영속화 없음, `noeviction`. 복제본은 `REDIS_PRIMARY_HOST` 로 켜며 primary 와 같은 `REDIS_PASSWORD` 로 인증한다 (`masterauth`). Sentinel · 자동 승격 없음.
   - 복제본에서는 `REDIS_MAXMEMORY` 가 적용되지 않는다 (`replica-ignore-maxmemory` 기본값). 복제본 호스트는 데이터 크기의 약 2배 메모리가 필요하다 — 전체 재동기화 동안 옛 · 새 데이터를 함께 둔다 (`repl-diskless-load swapdb`).
   - 복제본은 받은 RDB 를 디스크에 남기지 않고, 기동 때 `/data/dump.rdb` 가 있으면 지운다 (primary 도 같다). primary 에 닿지 못해도 기동하며, 새로 띄운 경우와 재시작한 경우는 빈 상태로 응답한다. 동기화한 뒤 링크가 끊기면 마지막으로 받은 데이터를 계속 응답한다 (`replica-serve-stale-data yes`).
   - `REDIS_PRIMARY_HOST` 는 호스트명 또는 IPv4 (IPv6 불가), `REDIS_PRIMARY_PORT` 는 1~65535 이며 `REDIS_PRIMARY_HOST` 없이는 줄 수 없다.
 - MongoDB: `mongodb/rs-init.sh` 가 `MONGO_RS_MEMBERS` (쉼표 구분 `host:port`) 로 `rs.initiate` 를 한 번만 실행한다. 이미 초기화됐으면 계정만 맞춘다.
   - 코어 계정: `MONGO_CORE_USER` · `MONGO_CORE_PASSWORD` · `MONGO_CORE_DB` 를 모두 주면 (일부만 주면 실패) `MONGO_CORE_DB` 의 `readWrite` 만 가진 계정을 그 DB 에 만든다. 기존 볼륨에서도 `rs-init.sh` 를 다시 돌리면 생기고, 비밀번호도 같은 방법으로 바꾼다. 접속: `mongodb://<USER>:<PASSWORD>@<host>:27017/<DB>` (`authSource` 불필요, 비밀번호는 percent-encoding).
+  - 앱 로그: `MONGO_LOG_USER` · `MONGO_LOG_PASSWORD` · `MONGO_LOG_CAPPED_BYTES` 를 모두 주면 (일부만 주거나 코어 계정 변수가 없으면 실패) `MONGO_CORE_DB` 에 capped 컬렉션 `app_logs`, 인덱스 `{timestamp: -1}` · `{level: 1, timestamp: -1}`, 적재 계정을 만든다. 계정은 `app_logs` 의 `insert` 와 그 DB 의 `listCollections` 만 가진다 (역할 `appLogsWriter`). 접속: `mongodb://<USER>:<PASSWORD>@<nginx>:27017/<DB>?directConnection=true`.
+    - 다시 돌리면 상한 (`collMod` 의 `cappedSize`, MongoDB 6.0 이상) 과 비밀번호를 맞춘다. **상한을 줄이면 넘치는 오래된 로그가 지워진다.** capped 가 아닌 `app_logs` 가 이미 있으면 바꾸지 않고 실패한다.
   - 2번째 멤버: `MONGO_PRIMARY_ADDR` (primary 주소) 와 `MONGO_MEMBER_ADDR` (primary 가 이 멤버에 닿는 주소) 를 함께 주면 `votes: 0` · `priority: 0` 멤버로 스스로 합류하고, SIGTERM 을 받으면 멤버 목록에서 빠진 뒤 내려간다. 자동 승격 · arbiter 없음. primary 가 없거나 초기화 전이면 될 때까지 재시도한다.
   - 멤버 목록 변경은 keyFile 의 내부 계정 (`__system`) 으로 한다. 2번째 호스트에 필요한 비밀은 keyFile 뿐이다. 단일 키 keyFile 만 지원한다 (키가 여러 개인 YAML 목록이면 합류 · 이탈이 안 된다).
   - 이탈 (최대 10초) 과 `mongod` 의 종료 대기 (기본 15초) 가 이어지므로 종료 유예를 40초로 준다 (`docker run --stop-timeout 40`). 비정상 종료하거나 primary 에 닿지 못하면 목록에 남지만 투표권이 없어 primary 의 쓰기 · 선출에는 영향이 없다 (첫 멤버의 종료 시간은 늘어난다. 아래). 같은 `MONGO_MEMBER_ADDR` 로 다시 뜨면 이어서 쓴다. 다른 주소로 바꿨으면 primary 에서 `rs.remove("<옛 주소>")` 로 지운다.
@@ -171,7 +174,7 @@ scripts/smoke.sh                                      # 실패하면 0 이 아�
 docker compose down -v                                # 정리
 ```
 
-스모크는 Nginx 경유 PgBouncer · PG 직결 `SELECT 1`, 읽기 포트 5433 (복제본 `pg_is_in_recovery()` = `t` · 복제본 정지 때 `f` · 복제본 주소 없는 nginx 는 PgBouncer), Redis `PING` · `maxmemory-policy`, primary 의 streaming replica 1개, Mongo `rs.status().ok` 와 모든 exporter 의 `*_up 1`, exporter 계정 권한 (PG `rolsuper` = false · `pg_monitor` 멤버, Mongo 역할 = `clusterMonitor@admin` + `read@local`), Mongo 코어 계정의 역할 (`readWrite@<DB>`) 과 쓰기 범위 (자기 DB 만), Mongo 2번째 멤버의 비투표 합류 · 정지 때 이탈 · 재합류, 모니터링 (Prometheus file_sd 대상 7개 전부 `up`, `candidates` 규칙 그룹 로드, Alertmanager 연결, Grafana 데이터소스 헬스) 을 검사한다. 로컬 웹훅 수신 서버는 두지 않아 Alertmanager → Agent 전달은 검사하지 않는다. Grafana 첫 기동은 수 분 걸린다.
+스모크는 Nginx 경유 PgBouncer · PG 직결 `SELECT 1`, 읽기 포트 5433 (복제본 `pg_is_in_recovery()` = `t` · 복제본 정지 때 `f` · 복제본 주소 없는 nginx 는 PgBouncer), Redis `PING` · `maxmemory-policy`, primary 의 streaming replica 1개, Mongo `rs.status().ok` 와 모든 exporter 의 `*_up 1`, exporter 계정 권한 (PG `rolsuper` = false · `pg_monitor` 멤버, Mongo 역할 = `clusterMonitor@admin` + `read@local`), Mongo 코어 계정의 역할 (`readWrite@<DB>`) 과 쓰기 범위 (자기 DB 만), Mongo 적재 계정 (Nginx 27017 경유 삽입 · 조회 / 삭제 / 다른 컬렉션 거부) 과 `app_logs` 의 상한 · 인덱스 · `rs-init.sh` 재실행, `MONGODB_UPSTREAM` 이 없거나 MongoDB 가 꺼졌을 때의 Nginx 기동, Mongo 2번째 멤버의 비투표 합류 · 정지 때 이탈 · 재합류, 모니터링 (Prometheus file_sd 대상 7개 전부 `up`, `candidates` 규칙 그룹 로드, Alertmanager 연결, Grafana 데이터소스 헬스) 을 검사한다. 로컬 웹훅 수신 서버는 두지 않아 Alertmanager → Agent 전달은 검사하지 않는다. Grafana 첫 기동은 수 분 걸린다. `app_logs` 상한을 잠시 1 MiB 로 줄여 채우므로 **로컬에 쌓인 앱 로그는 지워진다.**
 
 호스트 포트 (`127.0.0.1`): Prometheus 9090 · Alertmanager 9093 · Grafana 3000 (`HOST_*_PORT` 로 바꾼다).
 
