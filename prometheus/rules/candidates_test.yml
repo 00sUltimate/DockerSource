@@ -96,11 +96,18 @@ tests:
         alertname: Was5xxRatioHigh
         exp_alerts: []
 
-  - name: WasScaleInCandidate fires below 0.3 after 10m
+  # 태스크 평균 0.275 (최대 0.45). 다른 job 까지 평균 내면 0.3 을 넘는다.
+  - name: WasScaleInCandidate fires with three tasks averaging below 0.3 after 10m
     interval: 15s
     input_series:
       - series: 'process_cpu_usage{job="was", instance="t1"}'
-        values: "0.2+0x80"
+        values: "0.1+0x80"
+      - series: 'process_cpu_usage{job="was", instance="t2"}'
+        values: "0.45+0x80"
+      - series: 'process_cpu_usage{job="was", instance="t3"}'
+        values: "0.275+0x80"
+      - series: 'process_cpu_usage{job="other", instance="o1"}'
+        values: "1+0x80"
     alert_rule_test:
       - eval_time: 5m
         alertname: WasScaleInCandidate
@@ -108,15 +115,54 @@ tests:
       - eval_time: 11m
         alertname: WasScaleInCandidate
         exp_alerts:
-          - exp_labels: {target: "ecs:was-api", severity: info}
+          - exp_labels: {target: "ecs:was-api", severity: info, scale_in: "true"}
 
-  - name: WasScaleInCandidate stays quiet above 0.3
+  # 평균 0.325 (최소 0.1).
+  - name: WasScaleInCandidate stays quiet when the task average is above 0.3
     interval: 15s
     input_series:
       - series: 'process_cpu_usage{job="was", instance="t1"}'
-        values: "0.5+0x80"
+        values: "0.1+0x80"
+      - series: 'process_cpu_usage{job="was", instance="t2"}'
+        values: "0.55+0x80"
     alert_rule_test:
       - eval_time: 12m
+        alertname: WasScaleInCandidate
+        exp_alerts: []
+
+  # 다른 job 의 시리즈는 WAS 태스크 수에 들어가지 않는다.
+  - name: WasScaleInCandidate stays quiet with a single idle task
+    interval: 15s
+    input_series:
+      - series: 'process_cpu_usage{job="was", instance="t1"}'
+        values: "0.2+0x80"
+      - series: 'process_cpu_usage{job="other", instance="o1"}'
+        values: "0.2+0x80"
+      - series: 'up{job="node", instance="n1"}'
+        values: "1+0x80"
+      - series: 'up{job="node", instance="n2"}'
+        values: "1+0x80"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: WasScaleInCandidate
+        exp_alerts: []
+
+  - name: WasScaleInCandidate counts 10m from the second task joining and resolves when it leaves
+    interval: 15s
+    input_series:
+      - series: 'process_cpu_usage{job="was", instance="t1"}'
+        values: "0.2+0x100"
+      - series: 'process_cpu_usage{job="was", instance="t2"}'
+        values: "_x20 0.2+0x60 stale"
+    alert_rule_test:
+      - eval_time: 14m45s
+        alertname: WasScaleInCandidate
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: WasScaleInCandidate
+        exp_alerts:
+          - exp_labels: {target: "ecs:was-api", severity: info, scale_in: "true"}
+      - eval_time: 22m
         alertname: WasScaleInCandidate
         exp_alerts: []
 
