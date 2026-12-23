@@ -8,9 +8,13 @@ else
   export POSTGRES_READ_SERVERS="server ${PGBOUNCER_UPSTREAM};"
 fi
 
-# resolve: 이름을 실행 중에 해석한다. MongoDB 가 꺼져 이름이 풀리지 않아도 nginx 가 뜬다.
+# resolve: 이름을 실행 중에 해석한다. MongoDB 가 꺼져 이름이 풀리지 않아도 nginx 가 뜬다. IP 는 DNS 목록이 비어도 떠야 하므로 넣지 않는다.
 if [ -n "${MONGODB_UPSTREAM:-}" ]; then
-  export MONGODB_STREAM="upstream mongodb { zone mongodb 64k; resolver ${NGINX_LOCAL_RESOLVERS} valid=10s; server ${MONGODB_UPSTREAM} resolve; }
+  case "${MONGODB_UPSTREAM%:*}" in
+    *[!0-9.]*) mongodb_server="zone mongodb 64k; resolver ${NGINX_LOCAL_RESOLVERS} valid=10s; server ${MONGODB_UPSTREAM} resolve;" ;;
+    *) mongodb_server="server ${MONGODB_UPSTREAM};" ;;
+  esac
+  export MONGODB_STREAM="upstream mongodb { ${mongodb_server} }
 server { listen 27017; proxy_pass mongodb; proxy_timeout 1h; }"
 else
   export MONGODB_STREAM=

@@ -22,9 +22,11 @@ if [ -n "${MONGO_LOG_USER:-}${MONGO_LOG_PASSWORD:-}${MONGO_LOG_CAPPED_BYTES:-}" 
   [ -n "${MONGO_LOG_USER:-}" ] && [ -n "${MONGO_LOG_PASSWORD:-}" ] && [ -n "${MONGO_LOG_CAPPED_BYTES:-}" ] \
     || { echo "MONGO_LOG_USER / PASSWORD / CAPPED_BYTES must be set together" >&2; exit 1; }
   [ -n "${MONGO_CORE_DB:-}" ] || { echo "MONGO_LOG_* requires MONGO_CORE_USER / PASSWORD / DB" >&2; exit 1; }
+  # 하한 1 MiB: 단위를 착각한 작은 값 (5, 100) 이 재실행 때 로그를 지우는 것을 막는다.
   case "$MONGO_LOG_CAPPED_BYTES" in
-    *[!0-9]*|0*) echo "MONGO_LOG_CAPPED_BYTES must be a positive integer" >&2; exit 1 ;;
-  esac
+    *[!0-9]*|0*) false ;;
+    *) [ "$MONGO_LOG_CAPPED_BYTES" -ge 1048576 ] ;;
+  esac || { echo "MONGO_LOG_CAPPED_BYTES must be an integer of at least 1048576 (1 MiB)" >&2; exit 1; }
 fi
 # 개행은 거부한다.
 for v in "$MONGO_MONITOR_USER" "$MONGO_MONITOR_PASSWORD" "${MONGO_CORE_USER:-}" "${MONGO_CORE_PASSWORD:-}" "${MONGO_LOG_USER:-}" "${MONGO_LOG_PASSWORD:-}"; do
