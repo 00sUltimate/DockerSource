@@ -3,13 +3,18 @@ rule_files:
   - candidates.yml
 evaluation_interval: 15s
 tests:
-  - name: WasCpuHigh fires above 0.6
+  - name: WasCpuHigh fires above 20% of the task CPU limit
     interval: 15s
     input_series:
+      # (0.15 + 0.1) / 2 * 2 코어 / 0.5 = 0.5
       - series: 'process_cpu_usage{job="was", instance="t1"}'
-        values: "0.7+0x40"
+        values: "0.15+0x40"
       - series: 'process_cpu_usage{job="was", instance="t2"}'
-        values: "0.6+0x40"
+        values: "0.1+0x40"
+      - series: 'system_cpu_count{job="was", instance="t1"}'
+        values: "2+0x40"
+      - series: 'system_cpu_count{job="was", instance="t2"}'
+        values: "2+0x40"
     alert_rule_test:
       - eval_time: 1m
         alertname: WasCpuHigh
@@ -19,11 +24,14 @@ tests:
         exp_alerts:
           - exp_labels: {target: "ecs:was-api", severity: warning}
 
-  - name: WasCpuHigh stays quiet at 0.5
+  - name: WasCpuHigh stays quiet at 16% of the task CPU limit
     interval: 15s
     input_series:
+      # 0.04 * 2 코어 / 0.5 = 0.16
       - series: 'process_cpu_usage{job="was", instance="t1"}'
-        values: "0.5+0x40"
+        values: "0.04+0x40"
+      - series: 'system_cpu_count{job="was", instance="t1"}'
+        values: "2+0x40"
     alert_rule_test:
       - eval_time: 5m
         alertname: WasCpuHigh

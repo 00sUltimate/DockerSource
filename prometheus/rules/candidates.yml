@@ -7,7 +7,9 @@ groups:
     rules:
       # ---- ECS WAS (Micrometer) ----
       - alert: WasCpuHigh
-        expr: avg by (target) (process_cpu_usage{job="was"}) > 0.6
+        # process_cpu_usage 는 호스트 코어 기준이라 코어 수를 곱해 쓴 코어 수로 바꾸고, 태스크 CPU 한도 (0.5 vCPU) 로 나눈다.
+        # 코어 (AIOps-Agent) 의 WAS cpu_high 규칙과 같은 기준 · 임계다. 한도를 바꾸면 같이 고친다.
+        expr: avg(process_cpu_usage{job="was"} * system_cpu_count{job="was"}) / 0.5 > 0.2
         for: 2m
         labels: {target: "ecs:was-api", severity: warning}
       - alert: WasLatencyP95High
