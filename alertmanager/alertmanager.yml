@@ -7,7 +7,7 @@ route:
   # Agent 는 같은 대상 재발화로 OPEN 이벤트를 갱신하므로 너무 길지 않게 둔다.
   repeat_interval: 1h
   routes:
-    # 알림 전용 (Redis · Nginx · TargetDown · TargetsAbsent): 운영자 알림만 가고 AI 트리거는 없다. 같은 URL · 토큰, 재알림만 길다.
+    # 알림 전용 (Redis 메모리 · Nginx · TargetDown · TargetsAbsent): 운영자 알림만 가고 AI 트리거는 없다. 같은 URL · 토큰, 재알림만 길다.
     - matchers: [notify_only="true"]
       receiver: aiops-agent-notify
       repeat_interval: 12h

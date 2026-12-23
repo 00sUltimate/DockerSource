@@ -154,6 +154,47 @@ tests:
         exp_alerts:
           - exp_labels: {instance: "n1", target: "postgres:main", severity: warning}
 
+  # idle 증가분 / 15s 가 idle 비율이다: 4.5 → CPU 70% (발화), 6 → CPU 60% (비발화). postgres 호스트는 과부하여도 두 알림에 섞이지 않는다.
+  # 조건은 첫 rate 가 나오는 15s 부터 참이라 `for: 3m` 의 발화 시각은 3m15s 다.
+  - name: Redis and MongoDB HostCpuHigh read their own role only
+    interval: 15s
+    input_series:
+      - series: 'node_cpu_seconds_total{instance="r1", role="redis", mode="idle", cpu="0"}'
+        values: "0+4.5x60"
+      - series: 'node_cpu_seconds_total{instance="r1", role="redis", mode="user", cpu="0"}'
+        values: "0+10.5x60"
+      - series: 'node_cpu_seconds_total{instance="r2", role="redis", mode="idle", cpu="0"}'
+        values: "0+6x60"
+      - series: 'node_cpu_seconds_total{instance="r2", role="redis", mode="user", cpu="0"}'
+        values: "0+9x60"
+      - series: 'node_cpu_seconds_total{instance="m1", role="mongodb", mode="idle", cpu="0"}'
+        values: "0+4.5x60"
+      - series: 'node_cpu_seconds_total{instance="m1", role="mongodb", mode="user", cpu="0"}'
+        values: "0+10.5x60"
+      - series: 'node_cpu_seconds_total{instance="m2", role="mongodb", mode="idle", cpu="0"}'
+        values: "0+6x60"
+      - series: 'node_cpu_seconds_total{instance="m2", role="mongodb", mode="user", cpu="0"}'
+        values: "0+9x60"
+      - series: 'node_cpu_seconds_total{instance="p1", role="postgres", mode="idle", cpu="0"}'
+        values: "0+3x60"
+      - series: 'node_cpu_seconds_total{instance="p1", role="postgres", mode="user", cpu="0"}'
+        values: "0+12x60"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: RedisHostCpuHigh
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: MongodbHostCpuHigh
+        exp_alerts: []
+      - eval_time: 3m15s
+        alertname: RedisHostCpuHigh
+        exp_alerts:
+          - exp_labels: {instance: "r1", target: "redis:main", severity: warning}
+      - eval_time: 3m15s
+        alertname: MongodbHostCpuHigh
+        exp_alerts:
+          - exp_labels: {instance: "m1", target: "mongodb:main", severity: warning}
+
   - name: PostgresLockWaiters fires above 5 for 30s
     interval: 15s
     input_series:

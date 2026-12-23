@@ -1,6 +1,6 @@
 # 명세 1-8 의 "후보 감지" 규칙. 정책 (Agent) 이 임계값을 판정하므로 여기 값은 정책 기본값보다 낮고 `for` 는 더 짧다 [가정].
 # 정책 기본값 → 후보: CPU 70%→60%, p95 800ms→600ms, 5xx 2%→1.5%, PG 커넥션 80%→70%, PG CPU 75%→65%, 락 대기 10→5,
-# Redis 80%→70%. 지속은 3분→2분, 2분→1분, 5분→3분 등. 지표 이름은 각 exporter 출력에서 확인한 것이다.
+# Redis 메모리 80%→70%, Redis · MongoDB 호스트 CPU 75%→65%. 지속은 3분→2분, 2분→1분, 5분→3분 등. 지표 이름은 각 exporter 출력에서 확인한 것이다.
 # notify_only="true" 는 Alertmanager 가 알림 전용 수신자로 보낸다 (AI 트리거 없음).
 groups:
   - name: candidates
@@ -51,12 +51,23 @@ groups:
         for: 30s
         labels: {target: "pgbouncer:main", severity: warning}
 
-      # ---- Redis (알림 전용) ----
+      # ---- Redis ----
+      # 노드 추가 판단은 호스트 CPU 로 한다. 2번째 노드는 복제본이라 주 노드의 메모리를 내리지 못해 메모리 알림은 알림 전용이다.
+      - alert: RedisHostCpuHigh
+        expr: 1 - avg by (instance) (rate(node_cpu_seconds_total{role="redis", mode="idle"}[2m])) > 0.65
+        for: 3m
+        labels: {target: "redis:main", severity: warning}
       # maxmemory 0 (무제한) 이면 오른쪽이 걸러져 발화하지 않는다.
       - alert: RedisMemoryHigh
         expr: redis_memory_used_bytes / (redis_memory_max_bytes > 0) > 0.7
         for: 3m
         labels: {target: "redis:main", severity: warning, notify_only: "true"}
+
+      # ---- MongoDB ----
+      - alert: MongodbHostCpuHigh
+        expr: 1 - avg by (instance) (rate(node_cpu_seconds_total{role="mongodb", mode="idle"}[2m])) > 0.65
+        for: 3m
+        labels: {target: "mongodb:main", severity: warning}
 
       # ---- Nginx DB 프록시 (알림 전용) ----
       # nginx_up == 0 은 exporter 는 살았는데 stub_status 를 못 읽는 경우 (nginx 가 죽은 경우) 다.
