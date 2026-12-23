@@ -4,8 +4,8 @@ route:
   group_by: [alertname, target]
   group_wait: 10s
   group_interval: 1m
-  # Agent 는 같은 대상 재발화로 OPEN 이벤트를 갱신하므로 너무 길지 않게 둔다.
-  repeat_interval: 1h
+  # 후보 임계가 코어 임계보다 낮아 첫 웹훅은 이벤트 없이 끝날 수 있다. Agent 는 웹훅을 받을 때만 다시 평가하므로 재알림을 짧게 둔다.
+  repeat_interval: 10m
   routes:
     # 알림 전용 (Redis 메모리 · Nginx · TargetDown · TargetsAbsent): 운영자 알림만 가고 AI 트리거는 없다. 같은 URL · 토큰, 재알림만 길다.
     - matchers: [notify_only="true"]
