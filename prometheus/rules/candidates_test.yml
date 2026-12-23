@@ -507,3 +507,254 @@ tests:
       - eval_time: 60m
         alertname: MongodbScaleInCandidate
         exp_alerts: []
+
+  # 역할마다 상태를 다르게 둔다: 한 알림의 sum · count 가 다른 역할을 보면 실패한다.
+  - name: ScaleInCandidate fires for postgres only when the other roles have one busy node
+    interval: 15s
+    input_series:
+      - series: 'node_cpu_seconds_total{instance="p1", role="postgres", mode="idle", cpu="0"}'
+        values: "0+12.15x240"
+      - series: 'node_cpu_seconds_total{instance="p1", role="postgres", mode="user", cpu="0"}'
+        values: "0+2.85x240"
+      - series: 'node_cpu_seconds_total{instance="p2", role="postgres", mode="idle", cpu="0"}'
+        values: "0+12.15x240"
+      - series: 'node_cpu_seconds_total{instance="p2", role="postgres", mode="user", cpu="0"}'
+        values: "0+2.85x240"
+      - series: 'node_cpu_seconds_total{instance="r1", role="redis", mode="idle", cpu="0"}'
+        values: "0+1.5x240"
+      - series: 'node_cpu_seconds_total{instance="r1", role="redis", mode="user", cpu="0"}'
+        values: "0+13.5x240"
+      - series: 'node_cpu_seconds_total{instance="m1", role="mongodb", mode="idle", cpu="0"}'
+        values: "0+1.5x240"
+      - series: 'node_cpu_seconds_total{instance="m1", role="mongodb", mode="user", cpu="0"}'
+        values: "0+13.5x240"
+    alert_rule_test:
+      - eval_time: 37m
+        alertname: PostgresScaleInCandidate
+        exp_alerts:
+          - exp_labels: {target: "postgres:main", severity: info, scale_in: "true"}
+      - eval_time: 37m
+        alertname: RedisScaleInCandidate
+        exp_alerts: []
+      - eval_time: 37m
+        alertname: MongodbScaleInCandidate
+        exp_alerts: []
+
+  - name: ScaleInCandidate fires for redis only when the other roles have one busy node
+    interval: 15s
+    input_series:
+      - series: 'node_cpu_seconds_total{instance="p1", role="postgres", mode="idle", cpu="0"}'
+        values: "0+1.5x240"
+      - series: 'node_cpu_seconds_total{instance="p1", role="postgres", mode="user", cpu="0"}'
+        values: "0+13.5x240"
+      - series: 'node_cpu_seconds_total{instance="r1", role="redis", mode="idle", cpu="0"}'
+        values: "0+12.15x240"
+      - series: 'node_cpu_seconds_total{instance="r1", role="redis", mode="user", cpu="0"}'
+        values: "0+2.85x240"
+      - series: 'node_cpu_seconds_total{instance="r2", role="redis", mode="idle", cpu="0"}'
+        values: "0+12.15x240"
+      - series: 'node_cpu_seconds_total{instance="r2", role="redis", mode="user", cpu="0"}'
+        values: "0+2.85x240"
+      - series: 'node_cpu_seconds_total{instance="m1", role="mongodb", mode="idle", cpu="0"}'
+        values: "0+1.5x240"
+      - series: 'node_cpu_seconds_total{instance="m1", role="mongodb", mode="user", cpu="0"}'
+        values: "0+13.5x240"
+    alert_rule_test:
+      - eval_time: 37m
+        alertname: PostgresScaleInCandidate
+        exp_alerts: []
+      - eval_time: 37m
+        alertname: RedisScaleInCandidate
+        exp_alerts:
+          - exp_labels: {target: "redis:main", severity: info, scale_in: "true"}
+      - eval_time: 37m
+        alertname: MongodbScaleInCandidate
+        exp_alerts: []
+
+  - name: ScaleInCandidate fires for mongodb only when the other roles have one busy node
+    interval: 15s
+    input_series:
+      - series: 'node_cpu_seconds_total{instance="p1", role="postgres", mode="idle", cpu="0"}'
+        values: "0+1.5x240"
+      - series: 'node_cpu_seconds_total{instance="p1", role="postgres", mode="user", cpu="0"}'
+        values: "0+13.5x240"
+      - series: 'node_cpu_seconds_total{instance="r1", role="redis", mode="idle", cpu="0"}'
+        values: "0+1.5x240"
+      - series: 'node_cpu_seconds_total{instance="r1", role="redis", mode="user", cpu="0"}'
+        values: "0+13.5x240"
+      - series: 'node_cpu_seconds_total{instance="m1", role="mongodb", mode="idle", cpu="0"}'
+        values: "0+12.15x240"
+      - series: 'node_cpu_seconds_total{instance="m1", role="mongodb", mode="user", cpu="0"}'
+        values: "0+2.85x240"
+      - series: 'node_cpu_seconds_total{instance="m2", role="mongodb", mode="idle", cpu="0"}'
+        values: "0+12.15x240"
+      - series: 'node_cpu_seconds_total{instance="m2", role="mongodb", mode="user", cpu="0"}'
+        values: "0+2.85x240"
+    alert_rule_test:
+      - eval_time: 37m
+        alertname: PostgresScaleInCandidate
+        exp_alerts: []
+      - eval_time: 37m
+        alertname: RedisScaleInCandidate
+        exp_alerts: []
+      - eval_time: 37m
+        alertname: MongodbScaleInCandidate
+        exp_alerts:
+          - exp_labels: {target: "mongodb:main", severity: info, scale_in: "true"}
+
+  # 코어가 여럿이면 노드 CPU 는 코어 평균이다: 코어별 0% · 50% → 노드 25%, 합 50%.
+  - name: ScaleInCandidate averages the cores of a node
+    interval: 15s
+    input_series:
+      - series: 'node_cpu_seconds_total{instance="p1", role="postgres", mode="idle", cpu="0"}'
+        values: "0+15x240"
+      - series: 'node_cpu_seconds_total{instance="p1", role="postgres", mode="user", cpu="0"}'
+        values: "0+0x240"
+      - series: 'node_cpu_seconds_total{instance="p1", role="postgres", mode="idle", cpu="1"}'
+        values: "0+7.5x240"
+      - series: 'node_cpu_seconds_total{instance="p1", role="postgres", mode="user", cpu="1"}'
+        values: "0+7.5x240"
+      - series: 'node_cpu_seconds_total{instance="p2", role="postgres", mode="idle", cpu="0"}'
+        values: "0+15x240"
+      - series: 'node_cpu_seconds_total{instance="p2", role="postgres", mode="user", cpu="0"}'
+        values: "0+0x240"
+      - series: 'node_cpu_seconds_total{instance="p2", role="postgres", mode="idle", cpu="1"}'
+        values: "0+7.5x240"
+      - series: 'node_cpu_seconds_total{instance="p2", role="postgres", mode="user", cpu="1"}'
+        values: "0+7.5x240"
+      - series: 'node_cpu_seconds_total{instance="r1", role="redis", mode="idle", cpu="0"}'
+        values: "0+15x240"
+      - series: 'node_cpu_seconds_total{instance="r1", role="redis", mode="user", cpu="0"}'
+        values: "0+0x240"
+      - series: 'node_cpu_seconds_total{instance="r1", role="redis", mode="idle", cpu="1"}'
+        values: "0+7.5x240"
+      - series: 'node_cpu_seconds_total{instance="r1", role="redis", mode="user", cpu="1"}'
+        values: "0+7.5x240"
+      - series: 'node_cpu_seconds_total{instance="r2", role="redis", mode="idle", cpu="0"}'
+        values: "0+15x240"
+      - series: 'node_cpu_seconds_total{instance="r2", role="redis", mode="user", cpu="0"}'
+        values: "0+0x240"
+      - series: 'node_cpu_seconds_total{instance="r2", role="redis", mode="idle", cpu="1"}'
+        values: "0+7.5x240"
+      - series: 'node_cpu_seconds_total{instance="r2", role="redis", mode="user", cpu="1"}'
+        values: "0+7.5x240"
+      - series: 'node_cpu_seconds_total{instance="m1", role="mongodb", mode="idle", cpu="0"}'
+        values: "0+15x240"
+      - series: 'node_cpu_seconds_total{instance="m1", role="mongodb", mode="user", cpu="0"}'
+        values: "0+0x240"
+      - series: 'node_cpu_seconds_total{instance="m1", role="mongodb", mode="idle", cpu="1"}'
+        values: "0+7.5x240"
+      - series: 'node_cpu_seconds_total{instance="m1", role="mongodb", mode="user", cpu="1"}'
+        values: "0+7.5x240"
+      - series: 'node_cpu_seconds_total{instance="m2", role="mongodb", mode="idle", cpu="0"}'
+        values: "0+15x240"
+      - series: 'node_cpu_seconds_total{instance="m2", role="mongodb", mode="user", cpu="0"}'
+        values: "0+0x240"
+      - series: 'node_cpu_seconds_total{instance="m2", role="mongodb", mode="idle", cpu="1"}'
+        values: "0+7.5x240"
+      - series: 'node_cpu_seconds_total{instance="m2", role="mongodb", mode="user", cpu="1"}'
+        values: "0+7.5x240"
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: PostgresScaleInCandidate
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: RedisScaleInCandidate
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: MongodbScaleInCandidate
+        exp_alerts: []
+
+  - name: ScaleInCandidate counts instances with idle series, not cores
+    interval: 15s
+    input_series:
+      - series: 'node_cpu_seconds_total{instance="p1", role="postgres", mode="idle", cpu="0"}'
+        values: "0+15x240"
+      - series: 'node_cpu_seconds_total{instance="p1", role="postgres", mode="user", cpu="0"}'
+        values: "0+0x240"
+      - series: 'node_cpu_seconds_total{instance="p1", role="postgres", mode="idle", cpu="1"}'
+        values: "0+15x240"
+      - series: 'node_cpu_seconds_total{instance="p1", role="postgres", mode="user", cpu="1"}'
+        values: "0+0x240"
+      - series: 'node_cpu_seconds_total{instance="px", role="postgres", mode="user", cpu="0"}'
+        values: "0+1x240"
+      - series: 'node_cpu_seconds_total{instance="r1", role="redis", mode="idle", cpu="0"}'
+        values: "0+15x240"
+      - series: 'node_cpu_seconds_total{instance="r1", role="redis", mode="user", cpu="0"}'
+        values: "0+0x240"
+      - series: 'node_cpu_seconds_total{instance="r1", role="redis", mode="idle", cpu="1"}'
+        values: "0+15x240"
+      - series: 'node_cpu_seconds_total{instance="r1", role="redis", mode="user", cpu="1"}'
+        values: "0+0x240"
+      - series: 'node_cpu_seconds_total{instance="rx", role="redis", mode="user", cpu="0"}'
+        values: "0+1x240"
+      - series: 'node_cpu_seconds_total{instance="m1", role="mongodb", mode="idle", cpu="0"}'
+        values: "0+15x240"
+      - series: 'node_cpu_seconds_total{instance="m1", role="mongodb", mode="user", cpu="0"}'
+        values: "0+0x240"
+      - series: 'node_cpu_seconds_total{instance="m1", role="mongodb", mode="idle", cpu="1"}'
+        values: "0+15x240"
+      - series: 'node_cpu_seconds_total{instance="m1", role="mongodb", mode="user", cpu="1"}'
+        values: "0+0x240"
+      - series: 'node_cpu_seconds_total{instance="mx", role="mongodb", mode="user", cpu="0"}'
+        values: "0+1x240"
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: PostgresScaleInCandidate
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: RedisScaleInCandidate
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: MongodbScaleInCandidate
+        exp_alerts: []
+
+  - name: ScaleInCandidate resolves after the second node disappears at 40m
+    interval: 15s
+    input_series:
+      - series: 'node_cpu_seconds_total{instance="p1", role="postgres", mode="idle", cpu="0"}'
+        values: "0+12.15x240"
+      - series: 'node_cpu_seconds_total{instance="p1", role="postgres", mode="user", cpu="0"}'
+        values: "0+2.85x240"
+      - series: 'node_cpu_seconds_total{instance="p2", role="postgres", mode="idle", cpu="0"}'
+        values: "0+12.15x160 stale"
+      - series: 'node_cpu_seconds_total{instance="p2", role="postgres", mode="user", cpu="0"}'
+        values: "0+2.85x160 stale"
+      - series: 'node_cpu_seconds_total{instance="r1", role="redis", mode="idle", cpu="0"}'
+        values: "0+12.15x240"
+      - series: 'node_cpu_seconds_total{instance="r1", role="redis", mode="user", cpu="0"}'
+        values: "0+2.85x240"
+      - series: 'node_cpu_seconds_total{instance="r2", role="redis", mode="idle", cpu="0"}'
+        values: "0+12.15x160 stale"
+      - series: 'node_cpu_seconds_total{instance="r2", role="redis", mode="user", cpu="0"}'
+        values: "0+2.85x160 stale"
+      - series: 'node_cpu_seconds_total{instance="m1", role="mongodb", mode="idle", cpu="0"}'
+        values: "0+12.15x240"
+      - series: 'node_cpu_seconds_total{instance="m1", role="mongodb", mode="user", cpu="0"}'
+        values: "0+2.85x240"
+      - series: 'node_cpu_seconds_total{instance="m2", role="mongodb", mode="idle", cpu="0"}'
+        values: "0+12.15x160 stale"
+      - series: 'node_cpu_seconds_total{instance="m2", role="mongodb", mode="user", cpu="0"}'
+        values: "0+2.85x160 stale"
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: PostgresScaleInCandidate
+        exp_alerts:
+          - exp_labels: {target: "postgres:main", severity: info, scale_in: "true"}
+      - eval_time: 40m
+        alertname: RedisScaleInCandidate
+        exp_alerts:
+          - exp_labels: {target: "redis:main", severity: info, scale_in: "true"}
+      - eval_time: 40m
+        alertname: MongodbScaleInCandidate
+        exp_alerts:
+          - exp_labels: {target: "mongodb:main", severity: info, scale_in: "true"}
+      - eval_time: 42m
+        alertname: PostgresScaleInCandidate
+        exp_alerts: []
+      - eval_time: 42m
+        alertname: RedisScaleInCandidate
+        exp_alerts: []
+      - eval_time: 42m
+        alertname: MongodbScaleInCandidate
+        exp_alerts: []
