@@ -20,7 +20,9 @@ Endless Trip 데이터 계층 (PostgreSQL · PgBouncer · Redis · MongoDB · Ng
 - Nginx `proxy_timeout`: PgBouncer · Redis · PG 읽기 1시간, PG 직결 6시간 (Flyway · Batch 장시간 쿼리).
 - Nginx 읽기 포트 5433: `POSTGRES_REPLICA_UPSTREAM` 복제본에 직결하고, 300ms 안에 연결되지 않으면 `PGBOUNCER_UPSTREAM` (primary) 으로 넘어간다. 값을 주지 않으면 PgBouncer 로만 간다. 복제 지연은 보지 않는다.
   - 복제본 주소는 **IP 로 준다.** 호스트 이름은 기동 때 한 번만 해석하며, 해석되지 않으면 nginx 전체가 기동에 실패한다 (`host not found in upstream`).
-  - 실패한 복제본은 10초 동안 건너뛰고 (nginx 기본값, worker 별) 그 뒤 연결에서 다시 시도한다.
+  - 실패한 복제본은 10초 동안 건너뛰고 (nginx 기본값, worker 별) 그 뒤 연결에서 다시 시도한다. 예비 PgBouncer 는 실패해도 제외하지 않는다 (`max_fails=0`).
+  - 300ms 제한은 5433 의 PgBouncer 연결에도 걸린다.
+  - 넘어가는 것은 TCP 연결이 실패할 때뿐이다. 복제본이 포트를 연 채 거절하면 (기동 중 · 연결 수 초과) 예비로 넘어가지 않는다.
   - 복제본 직결은 풀링이 없어 복제본의 `max_connections` (100) 를 직접 쓴다.
 - Redis: 영속화 없음, `noeviction`. 복제본은 `REDIS_PRIMARY_HOST` 로 켜며 primary 와 같은 `REDIS_PASSWORD` 로 인증한다 (`masterauth`). Sentinel · 자동 승격 없음.
   - 복제본에서는 `REDIS_MAXMEMORY` 가 적용되지 않는다 (`replica-ignore-maxmemory` 기본값). 복제본 호스트는 데이터 크기의 약 2배 메모리가 필요하다 — 전체 재동기화 동안 옛 · 새 데이터를 함께 둔다 (`repl-diskless-load swapdb`).
