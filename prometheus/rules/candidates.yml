@@ -43,6 +43,14 @@ groups:
         expr: sum by (instance) (pg_stat_activity_count{wait_event_type="Lock"}) > 5
         for: 30s
         labels: {target: "postgres:main", severity: critical}
+      # 데이터 계층 축소 후보: 호스트 2대 이상 + CPU 합 < 0.4. 연결 · 복제 지연 · 최종 판단은 Agent 가 한다.
+      # 1대로 세는 동안은 `for` 가 시작되지 않아 2번째 노드 합류 뒤 35분 안에는 발화하지 않는다.
+      - alert: PostgresScaleInCandidate
+        expr: |
+          sum(1 - avg by (instance) (rate(node_cpu_seconds_total{role="postgres", mode="idle"}[2m]))) < 0.4
+          and count(1 - avg by (instance) (rate(node_cpu_seconds_total{role="postgres", mode="idle"}[2m]))) >= 2
+        for: 35m
+        labels: {target: "postgres:main", severity: info, scale_in: "true"}
 
       # ---- PgBouncer ----
       # 평균 대기 > 100ms 조건은 Agent 정책이 판정한다. 후보는 대기 클라이언트 유무만 본다.
@@ -62,12 +70,24 @@ groups:
         expr: redis_memory_used_bytes / (redis_memory_max_bytes > 0) > 0.7
         for: 3m
         labels: {target: "redis:main", severity: warning, notify_only: "true"}
+      - alert: RedisScaleInCandidate
+        expr: |
+          sum(1 - avg by (instance) (rate(node_cpu_seconds_total{role="redis", mode="idle"}[2m]))) < 0.4
+          and count(1 - avg by (instance) (rate(node_cpu_seconds_total{role="redis", mode="idle"}[2m]))) >= 2
+        for: 35m
+        labels: {target: "redis:main", severity: info, scale_in: "true"}
 
       # ---- MongoDB ----
       - alert: MongodbHostCpuHigh
         expr: 1 - avg by (instance) (rate(node_cpu_seconds_total{role="mongodb", mode="idle"}[2m])) > 0.65
         for: 3m
         labels: {target: "mongodb:main", severity: warning}
+      - alert: MongodbScaleInCandidate
+        expr: |
+          sum(1 - avg by (instance) (rate(node_cpu_seconds_total{role="mongodb", mode="idle"}[2m]))) < 0.4
+          and count(1 - avg by (instance) (rate(node_cpu_seconds_total{role="mongodb", mode="idle"}[2m]))) >= 2
+        for: 35m
+        labels: {target: "mongodb:main", severity: info, scale_in: "true"}
 
       # ---- Nginx DB 프록시 (알림 전용) ----
       # nginx_up == 0 은 exporter 는 살았는데 stub_status 를 못 읽는 경우 (nginx 가 죽은 경우) 다.
