@@ -203,6 +203,27 @@ services:
       timeout: 3s
       retries: 10
 
+  # 컨테이너 지표. 운영은 인프라 저장소가 EC2 마다 띄운다.
+  cadvisor:
+    <<: *hardening
+    image: gcr.io/cadvisor/cadvisor:v0.55.1
+    # 컨테이너 환경변수 · 라벨이 지표 라벨로 나가지 않게 하고 CPU · 메모리만 수집한다.
+    command: ["--port=9101", "--docker_only=true", "--store_container_labels=false", "--enable_metrics=cpu,memory"]
+    ports:
+      - "127.0.0.1:${HOST_CADVISOR_PORT:-9101}:9101"
+    # docker.sock 이 든 /var/run 은 :ro 여도 Docker API 전체에 닿는다. 컨테이너 이름을 읽는 데 필요하다.
+    volumes:
+      - /:/rootfs:ro,rslave
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro,rslave
+    # 이미지의 healthcheck 는 기본 포트 8080 을 본다.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9101/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   postgres-exporter:
     <<: *hardening
     image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
