@@ -3,7 +3,11 @@
 upstream pgbouncer { server ${PGBOUNCER_UPSTREAM}; }
 upstream postgres_direct { server ${POSTGRES_UPSTREAM}; }
 upstream redis { server ${REDIS_UPSTREAM}; }
+# 읽기 전용. 복제본이 있으면 1순위, PgBouncer 는 backup (read-upstream.envsh). 복제 지연은 보지 않는다.
+upstream postgres_read { ${POSTGRES_READ_SERVERS} }
 
 server { listen 6432; proxy_pass pgbouncer; proxy_timeout 1h; }
 server { listen 5432; proxy_pass postgres_direct; proxy_timeout 6h; }
 server { listen 6379; proxy_pass redis; proxy_timeout 1h; }
+# 복제본 호스트가 없는 (무응답) 것이 평시라 빨리 backup 으로 넘어간다.
+server { listen 5433; proxy_pass postgres_read; proxy_connect_timeout 300ms; proxy_timeout 1h; }

@@ -11,13 +11,17 @@ Endless Trip 데이터 계층 (PostgreSQL · PgBouncer · Redis · MongoDB · Ng
 | `pgbouncer/` | `alpine:3.25` + `apk add pgbouncer` (1.26.1) | 6432 | `PGBOUNCER_DB_HOST`, `PGBOUNCER_DB_NAME`, `PGBOUNCER_DB_USER`, `PGBOUNCER_DB_PASSWORD`, `PGBOUNCER_STATS_USER`, `PGBOUNCER_STATS_PASSWORD` | `PGBOUNCER_DB_PORT` |
 | `redis/` | `redis:7.4-alpine` | 6379 | `REDIS_PASSWORD` (비우면 기동 실패. 무인증은 `REDIS_AUTH_DISABLED=true` 일 때만) | `REDIS_MAXMEMORY` (기본 256mb), `REDIS_PRIMARY_HOST` · `REDIS_PRIMARY_PORT` (기본 6379) — 주면 그 primary 의 읽기 전용 복제본으로 기동 |
 | `mongodb/` | `mongo:7.0` | 27017 | `MONGO_REPLSET`, keyFile (`/run/secrets/mongo-keyfile` 에 마운트), `MONGO_INITDB_ROOT_USERNAME` / `PASSWORD` (`rs-init.sh` 는 `MONGO_MONITOR_USER` / `PASSWORD` 도 필요). 2번째 멤버는 `MONGO_INITDB_ROOT_*` 를 주지 않는다 | `MONGO_KEYFILE_SRC`, `MONGO_PRIMARY_ADDR` · `MONGO_MEMBER_ADDR` (`host:port`) — 주면 투표권 없는 멤버로 합류. `rs-init.sh` 용: `MONGO_CORE_USER` · `MONGO_CORE_PASSWORD` · `MONGO_CORE_DB` — 주면 코어 계정 생성 |
-| `nginx/` | `nginx:1.28-alpine` | 6432 (PgBouncer) · 5432 (PG 직결) · 6379 (Redis) · 8081 (`/nginx_status`, 사설 대역만) | `PGBOUNCER_UPSTREAM`, `POSTGRES_UPSTREAM`, `REDIS_UPSTREAM` (`host:port`) | |
+| `nginx/` | `nginx:1.28-alpine` | 6432 (PgBouncer) · 5432 (PG 직결) · 5433 (PG 읽기) · 6379 (Redis) · 8081 (`/nginx_status`, 사설 대역만) | `PGBOUNCER_UPSTREAM`, `POSTGRES_UPSTREAM`, `REDIS_UPSTREAM` (`host:port`) | `POSTGRES_REPLICA_UPSTREAM` (`host:port`, 5433 의 1순위) |
 
 - PostgreSQL: `max_connections=100`, `wal_level=replica`, scram-sha-256. replica 는 데이터 디렉터리가 비어 있으면 `pg_basebackup -R` 로 받아 스트리밍 복제로 기동한다. WAL 아카이브는 후속 이슈.
 - PgBouncer: `transaction` 풀, `max_client_conn=200`, `default_pool_size=40`, `reserve_pool_size=5`, `max_prepared_statements=0` (PgJDBC `prepareThreshold=0` 전제).
 - 앱 계정: primary 첫 기동 시 `APP_DB_USER` 를 비-superuser 로 만들고 `POSTGRES_DB` 의 소유자로 둔다 (Flyway 가 테이블 생성 가능). PgBouncer 도 이 계정으로 접속한다. `POSTGRES_USER` 는 관리용이다.
 - 역할 강제: replica 볼륨에 `standby.signal` 이 없거나 primary 볼륨에 있으면 기동을 거부한다. 이때는 디렉터리를 비우고 다시 시작한다.
-- Nginx `proxy_timeout`: PgBouncer · Redis 1시간, PG 직결 6시간 (Flyway · Batch 장시간 쿼리).
+- Nginx `proxy_timeout`: PgBouncer · Redis · PG 읽기 1시간, PG 직결 6시간 (Flyway · Batch 장시간 쿼리).
+- Nginx 읽기 포트 5433: `POSTGRES_REPLICA_UPSTREAM` 복제본에 직결하고, 300ms 안에 연결되지 않으면 `PGBOUNCER_UPSTREAM` (primary) 으로 넘어간다. 값을 주지 않으면 PgBouncer 로만 간다. 복제 지연은 보지 않는다.
+  - 복제본 주소는 **IP 로 준다.** 호스트 이름은 기동 때 한 번만 해석하며, 해석되지 않으면 nginx 전체가 기동에 실패한다 (`host not found in upstream`).
+  - 실패한 복제본은 10초 동안 건너뛰고 (nginx 기본값, worker 별) 그 뒤 연결에서 다시 시도한다.
+  - 복제본 직결은 풀링이 없어 복제본의 `max_connections` (100) 를 직접 쓴다.
 - Redis: 영속화 없음, `noeviction`. 복제본은 `REDIS_PRIMARY_HOST` 로 켜며 primary 와 같은 `REDIS_PASSWORD` 로 인증한다 (`masterauth`). Sentinel · 자동 승격 없음.
   - 복제본에서는 `REDIS_MAXMEMORY` 가 적용되지 않는다 (`replica-ignore-maxmemory` 기본값). 복제본 호스트는 데이터 크기의 약 2배 메모리가 필요하다 — 전체 재동기화 동안 옛 · 새 데이터를 함께 둔다 (`repl-diskless-load swapdb`).
   - 복제본은 받은 RDB 를 디스크에 남기지 않고, 기동 때 `/data/dump.rdb` 가 있으면 지운다 (primary 도 같다). primary 에 닿지 못해도 기동하며, 새로 띄운 경우와 재시작한 경우는 빈 상태로 응답한다. 동기화한 뒤 링크가 끊기면 마지막으로 받은 데이터를 계속 응답한다 (`replica-serve-stale-data yes`).
@@ -165,7 +169,7 @@ scripts/smoke.sh                                      # 실패하면 0 이 아�
 docker compose down -v                                # 정리
 ```
 
-스모크는 Nginx 경유 PgBouncer · PG 직결 `SELECT 1`, Redis `PING` · `maxmemory-policy`, primary 의 streaming replica 1개, Mongo `rs.status().ok` 와 모든 exporter 의 `*_up 1`, exporter 계정 권한 (PG `rolsuper` = false · `pg_monitor` 멤버, Mongo 역할 = `clusterMonitor@admin` + `read@local`), Mongo 코어 계정의 역할 (`readWrite@<DB>`) 과 쓰기 범위 (자기 DB 만), Mongo 2번째 멤버의 비투표 합류 · 정지 때 이탈 · 재합류, 모니터링 (Prometheus file_sd 대상 7개 전부 `up`, `candidates` 규칙 그룹 로드, Alertmanager 연결, Grafana 데이터소스 헬스) 을 검사한다. 로컬 웹훅 수신 서버는 두지 않아 Alertmanager → Agent 전달은 검사하지 않는다. Grafana 첫 기동은 수 분 걸린다.
+스모크는 Nginx 경유 PgBouncer · PG 직결 `SELECT 1`, 읽기 포트 5433 (복제본 `pg_is_in_recovery()` = `t` · 복제본 정지 때 `f` · 복제본 주소 없는 nginx 는 PgBouncer), Redis `PING` · `maxmemory-policy`, primary 의 streaming replica 1개, Mongo `rs.status().ok` 와 모든 exporter 의 `*_up 1`, exporter 계정 권한 (PG `rolsuper` = false · `pg_monitor` 멤버, Mongo 역할 = `clusterMonitor@admin` + `read@local`), Mongo 코어 계정의 역할 (`readWrite@<DB>`) 과 쓰기 범위 (자기 DB 만), Mongo 2번째 멤버의 비투표 합류 · 정지 때 이탈 · 재합류, 모니터링 (Prometheus file_sd 대상 7개 전부 `up`, `candidates` 규칙 그룹 로드, Alertmanager 연결, Grafana 데이터소스 헬스) 을 검사한다. 로컬 웹훅 수신 서버는 두지 않아 Alertmanager → Agent 전달은 검사하지 않는다. Grafana 첫 기동은 수 분 걸린다.
 
 호스트 포트 (`127.0.0.1`): Prometheus 9090 · Alertmanager 9093 · Grafana 3000 (`HOST_*_PORT` 로 바꾼다).
 

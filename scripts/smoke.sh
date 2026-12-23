@@ -148,5 +148,31 @@ retry_check "prometheus candidates rules loaded" 1 prom_rules_loaded
 retry_check "prometheus sees alertmanager" 1 prom_has_alertmanager
 retry_check "grafana prometheus datasource health OK" 1 grafana_ds_health
 
+# 읽기 포트 5433: 복제본 우선, 없으면 PgBouncer. 복제본을 멈추므로 복제본을 보는 검사들 뒤에 둔다.
+read_recovery() { # nginx 호스트 -> pg_is_in_recovery()
+  dc exec -T -e PGPASSWORD -e PGCONNECT_TIMEOUT=2 postgres-primary \
+    psql -h "$1" -p 5433 -U "$APP_DB_USER" -d "$POSTGRES_DB" -Atc 'SELECT pg_is_in_recovery()'; }
+replica_read() { read_recovery nginx; }
+retry_check "nginx 5433 -> replica (pg_is_in_recovery t)" t replica_read
+
+# 복제본 주소를 주지 않은 nginx 를 하나 더 띄운다. SHOW VERSION 은 PgBouncer 만 답한다.
+# 복제본을 멈추기 전에 띄우고 지운다 (멈춘 복제본의 IP 를 가져가지 않게).
+solo="smoke-nginx-solo-$$"
+trap 'docker rm -f "$solo" >/dev/null 2>&1 || true' EXIT
+dc run -d --no-deps --name "$solo" -e POSTGRES_REPLICA_UPSTREAM= nginx >/dev/null 2>&1
+solo_pgbouncer() {
+  PGPASSWORD="$PGBOUNCER_STATS_PASSWORD" dc exec -T -e PGPASSWORD postgres-primary \
+    psql -h "$solo" -p 5433 -U "$PGBOUNCER_STATS_USER" -d pgbouncer -Atc 'SHOW VERSION' | cut -d' ' -f1; }
+retry_check "nginx without replica upstream: 5433 -> pgbouncer" PgBouncer solo_pgbouncer
+solo_read() { read_recovery "$solo"; }
+check "nginx without replica upstream: 5433 query" f solo_read
+docker rm -f "$solo" >/dev/null
+
+dc stop postgres-replica >/dev/null 2>&1
+# 재시도 없이 첫 연결이 PGCONNECT_TIMEOUT 안에 넘어가야 한다.
+check "nginx 5433 -> pgbouncer after replica stop (pg_is_in_recovery f)" f replica_read
+dc start postgres-replica >/dev/null 2>&1
+retry_check "nginx 5433 -> replica again after restart" t replica_read
+
 [ "$fail" -eq 0 ] && echo "smoke passed"
 exit "$fail"

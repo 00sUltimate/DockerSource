@@ -158,9 +158,11 @@ services:
       PGBOUNCER_UPSTREAM: pgbouncer:6432
       POSTGRES_UPSTREAM: postgres-primary:5432
       REDIS_UPSTREAM: redis:6379
+      POSTGRES_REPLICA_UPSTREAM: postgres-replica:5432
     ports:
       - "127.0.0.1:${HOST_PGBOUNCER_PORT:-6432}:6432"
       - "127.0.0.1:${HOST_POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${HOST_POSTGRES_READ_PORT:-5433}:5433"
       - "127.0.0.1:${HOST_REDIS_PORT:-6379}:6379"
     depends_on:
       pgbouncer:
@@ -168,6 +170,9 @@ services:
       postgres-primary:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      # upstream 이름은 기동 때 해석하므로 복제본 컨테이너가 먼저 있어야 한다.
+      postgres-replica:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8081/nginx_status"]
