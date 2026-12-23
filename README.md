@@ -72,6 +72,17 @@ Endless Trip 데이터 계층 (PostgreSQL · PgBouncer · Redis · MongoDB · Ng
 | MongoDB 각 멤버 | mongo + mongodb-exporter + node-exporter |
 | NAT · Bastion · 모니터링 · AIOps Agent | node-exporter 만 |
 
+## 로그 전달기 (Fluentd)
+
+`fluentd/` 는 WAS 태스크의 FireLens 사이드카다. 컨테이너 로그를 받아 Nginx 27017 을 거쳐 MongoDB `<DB>.app_logs` 에 넣는다. 베이스 `fluent/fluentd:v1.19.4-debian-2.4`, 플러그인 `fluent-plugin-mongo` 1.6.3. 로컬 compose · 스모크에는 없다.
+
+- 필수 환경변수: `MONGO_LOG_HOST` · `MONGO_LOG_PORT` (Nginx 주소), `MONGO_LOG_DB` (`MONGO_CORE_DB` 와 같은 값), `MONGO_LOG_USER` · `MONGO_LOG_PASSWORD` (적재 계정, 특수문자를 인코딩하지 않는다). 하나라도 없으면 기동에 실패한다.
+- 태스크 정의: `"firelensConfiguration": {"type": "fluentd", "options": {"config-file-type": "file", "config-file-value": "/fluentd/etc/extra.conf"}}`, WAS 컨테이너는 `"logDriver": "awsfirelens"` (옵션 없음). FireLens 가 `/fluentd/etc/fluent.conf` 를 자기 설정 (unix 소켓 `/var/run/fluent.sock` · TCP 24224 입력, `ecs_task_arn` 등) 으로 덮고 `extra.conf` 를 include 한다 ([AWS 문서](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/firelens-taskdef.html), [생성 코드](https://github.com/aws/amazon-ecs-agent/blob/master/agent/taskresource/firelens/firelensconfig_unix.go)). 이미지의 `fluent.conf` 는 같은 입력을 여는 단독 실행용이다. 실제 ECS 에서는 미확인.
+- 저장 형태: `timestamp` (Date, 로그의 `@timestamp`), `level`, `message` (예외면 뒤에 ` | <근본 원인>`, 500자까지), `logger`, `thread`, `stack_trace` (있을 때만), `task` (ECS 태스크 ID). JSON 이 아닌 줄은 `level` 이 `UNKNOWN`, `timestamp` 가 수신 시각이고 `logger` · `thread` 는 null 이다.
+- 버퍼는 메모리 64 MiB 까지이고 넘치면 오래된 것부터 버린다. MongoDB 가 꺼져 있어도 기동하고 계속 재시도한다. 태스크가 내려갈 때 MongoDB 에 닿지 못하면 버퍼는 사라진다.
+- Docker 는 16 KiB 를 넘는 줄을 나눠 보낸다. 나뉜 조각은 합치지 않으므로 JSON 이 깨져 각각 `UNKNOWN` 으로 저장된다.
+- 유휴 메모리: 약 87 MiB (`docker stats`).
+
 ## 모니터링
 
 모니터링 EC2 에서 도는 세 이미지. 공식 이미지를 버전 고정으로 감싸 설정만 구워 넣는다 (운영 호스트 IP · 비밀은 이미지에 없다). 컨테이너는 `read_only` · `cap_drop: [ALL]` · `no-new-privileges` 이고 entrypoint 가 PID 1 (`exec`) 이다.
@@ -201,8 +212,9 @@ docker compose down -v                                # 정리
 `.github/workflows/cd-ecr.yml`은 `main` 푸시 전후의 Git 트리를 비교해 변경된 이미지 디렉터리만 `./<이미지>` 컨텍스트로 빌드하고 Amazon ECR에 게시한다. 예를 들어 `redis/`만 바뀌면 `tripadvisor/redis`만 갱신된다. 이미지 디렉터리 변경이 없는 푸시는 감지만 실행한다. 이미지별 잡은 직렬화되며 한 이미지가 실패해도 다른 이미지의 잡은 계속 실행된다.
 
 - **secret 3개** (저장소 Settings › Secrets): `AWS_ACCESS_KEY_ID` · `AWS_SECRET_ACCESS_KEY` · `AWS_REGION`. 하나라도 비면 첫 단계에서 `::error::` 로 실패한다.
-- **리포 이름**은 `tripadvisor/<이미지>`다. 아래 8개 프라이빗 ECR 리포를 배포 전에 `AWS_REGION` 리전에 준비한다. 이미지 URI는 `<계정>.dkr.ecr.<리전>.amazonaws.com/tripadvisor/<이미지>:<태그>`이며 커밋 SHA와 `latest`를 게시한다.
+- **리포 이름**은 `tripadvisor/<이미지>`다. 아래 9개 프라이빗 ECR 리포를 배포 전에 `AWS_REGION` 리전에 준비한다. 이미지 URI는 `<계정>.dkr.ecr.<리전>.amazonaws.com/tripadvisor/<이미지>:<태그>`이며 커밋 SHA와 `latest`를 게시한다.
   - `tripadvisor/alertmanager`
+  - `tripadvisor/fluentd`
   - `tripadvisor/grafana`
   - `tripadvisor/mongodb`
   - `tripadvisor/nginx`
@@ -213,8 +225,8 @@ docker compose down -v                                # 정리
 - **리포 태그 불변성은 MUTABLE** 이어야 한다. `latest` 를 매번 덮어쓰기 때문이다.
 - **IAM 최소 권한** (`sts:GetCallerIdentity` 는 권한이 필요 없다):
   - `ecr:GetAuthorizationToken` — 리소스 `*`
-  - `ecr:BatchCheckLayerAvailability` · `ecr:InitiateLayerUpload` · `ecr:UploadLayerPart` · `ecr:CompleteLayerUpload` · `ecr:PutImage` · `ecr:BatchGetImage` — 위 8개 리포의 ARN 각각에 부여한다. ARN 형식은 `arn:aws:ecr:<region>:<account>:repository/tripadvisor/<이미지>`다.
-- **main에서만 실행한다.** 수동 실행은 **Actions → CD ECR → Run workflow**에서 `main`을 선택하고 게시할 이미지의 체크박스를 켠다. 선택한 이미지는 변경 여부와 관계없이 현재 `main`에서 빌드한다. 모든 체크박스의 기본값은 꺼짐이며 선택 없이 실행하면 안내만 표시한다. 최초 게시에는 8개를 모두 선택할 수 있다. 실패한 푸시의 게시 잡은 GitHub Actions에서 다시 실행할 수 있다.
+  - `ecr:BatchCheckLayerAvailability` · `ecr:InitiateLayerUpload` · `ecr:UploadLayerPart` · `ecr:CompleteLayerUpload` · `ecr:PutImage` · `ecr:BatchGetImage` — 위 9개 리포의 ARN 각각에 부여한다. ARN 형식은 `arn:aws:ecr:<region>:<account>:repository/tripadvisor/<이미지>`다.
+- **main에서만 실행한다.** 수동 실행은 **Actions → CD ECR → Run workflow**에서 `main`을 선택하고 게시할 이미지의 체크박스를 켠다. 선택한 이미지는 변경 여부와 관계없이 현재 `main`에서 빌드한다. 모든 체크박스의 기본값은 꺼짐이며 선택 없이 실행하면 안내만 표시한다. 최초 게시에는 9개를 모두 선택할 수 있다. 실패한 푸시의 게시 잡은 GitHub Actions에서 다시 실행할 수 있다.
 - **`latest`는 게시한 이미지 디렉터리가 현재 main의 같은 디렉터리와 일치할 때 갱신한다.** 다른 디렉터리만 바뀐 후속 푸시는 갱신을 막지 않는다. 연속 푸시로 중간 대기 실행이 취소되면 일부 SHA 태그는 생기지 않을 수 있다.
 - 어떤 커밋의 run 이 실패하거나 (`[skip ci]` 등으로) 생기지 않으면 `latest` 는 그 전 커밋에 머문다. 실패한 run 을 재실행하거나 다음 머지로 갱신된다.
 - 이미지는 러너 아키텍처 (linux/amd64) 로 빌드된다.

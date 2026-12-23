@@ -31,6 +31,7 @@ jobs:
       - name: Build images
         run: |
           docker compose --env-file .env.example build
+          docker build ./fluentd # compose 스택에 없다
 
   smoke:
     name: Smoke

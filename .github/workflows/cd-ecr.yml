@@ -9,6 +9,10 @@ on:
         description: Publish Alertmanager
         type: boolean
         default: false
+      fluentd:
+        description: Publish Fluentd
+        type: boolean
+        default: false
       grafana:
         description: Publish Grafana
         type: boolean
@@ -56,6 +60,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.before }}
           SELECT_ALERTMANAGER: ${{ inputs.alertmanager }}
+          SELECT_FLUENTD: ${{ inputs.fluentd }}
           SELECT_GRAFANA: ${{ inputs.grafana }}
           SELECT_MONGODB: ${{ inputs.mongodb }}
           SELECT_NGINX: ${{ inputs.nginx }}
@@ -78,7 +83,7 @@ jobs:
             fi
           fi
           selected=()
-          for image in alertmanager grafana mongodb nginx pgbouncer postgres prometheus redis; do
+          for image in alertmanager fluentd grafana mongodb nginx pgbouncer postgres prometheus redis; do
             if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
               option="SELECT_${image^^}"
               [[ "${!option}" == true ]] || continue
